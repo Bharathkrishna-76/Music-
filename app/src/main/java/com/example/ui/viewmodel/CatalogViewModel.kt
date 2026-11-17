@@ -1,0 +1,434 @@
+package com.example.ui.viewmodel
+
+import android.util.Log
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.local.CachedCatalogDao
+import com.example.data.local.CachedSongEntity
+import com.example.data.local.DownloadedSongEntity
+import com.example.data.local.FavouriteDao
+import com.example.data.local.LocalFavouriteEntity
+import com.example.data.local.LocalPlaylistDao
+import com.example.data.local.LocalPlaylistEntity
+import com.example.data.remote.MusicCatalogRepository
+import com.example.data.remote.UserLibraryRepository
+import com.example.data.remote.unwrapFirestoreException
+import com.example.domain.model.Album
+import com.example.domain.model.Artist
+import com.example.domain.model.AudioQuality
+import com.example.domain.model.FeaturedPlaylist
+import com.example.domain.model.PlayHistoryEntry
+import com.example.domain.model.Song
+import com.example.domain.model.SongSortOption
+import com.example.domain.model.UiState
+import com.example.domain.model.UserPlaylist
+import com.example.service.OfflineDownloadManager
+import com.google.firebase.Timestamp
+import com.google.firebase.firestore.DocumentSnapshot
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+data class CatalogDashboardData(
+    val songs: List<Song> = emptyList(),
+    val albums: List<Album> = emptyList(),
+    val artists: List<Artist> = emptyList(),
+    val featuredPlaylists: List<FeaturedPlaylist> = emptyList(),
+    val trendingToday: List<Song> = emptyList(),
+    val trendingWeek: List<Song> = emptyList(),
+    val trendingMonth: List<Song> = emptyList(),
+    val recentlyAdded: List<Song> = emptyList(),
+    val newReleases: List<Album> = emptyList(),
+    val popularAlbums: List<Album> = emptyList(),
+    val genres: List<String> = emptyList()
+)
+
+class CatalogViewModel(
+    private val currentUserId: String,
+    private val catalogRepository: MusicCatalogRepository,
+    private val libraryRepository: UserLibraryRepository,
+    private val cachedCatalogDao: CachedCatalogDao,
+    private val favouriteDao: FavouriteDao,
+    private val localPlaylistDao: LocalPlaylistDao,
+    private val downloadManager: OfflineDownloadManager
+) : ViewModel() {
+
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
+    private val _sortOption = MutableStateFlow(SongSortOption.RECENT)
+    val sortOption: StateFlow<SongSortOption> = _sortOption.asStateFlow()
+
+    private val _selectedGenre = MutableStateFlow<String?>(null)
+    val selectedGenre: StateFlow<String?> = _selectedGenre.asStateFlow()
+
+    private val _extraPagedSongs = MutableStateFlow<List<Song>>(emptyList())
+    private var lastPageCursor: DocumentSnapshot? = null
+    private val _hasMorePages = MutableStateFlow(true)
+    val hasMorePages: StateFlow<Boolean> = _hasMorePages.asStateFlow()
+    private val _isLoadingMore = MutableStateFlow(false)
+    val isLoadingMore: StateFlow<Boolean> = _isLoadingMore.asStateFlow()
+
+    private val _actionMessage = MutableStateFlow<String?>(null)
+    val actionMessage: StateFlow<String?> = _actionMessage.asStateFlow()
+
+    private val songsFlow = catalogRepository.observePublishedSongs(100L)
+        .onEach { songs ->
+            val now = System.currentTimeMillis()
+            val entities = songs.map { s ->
+                CachedSongEntity(
+                    songId = s.id,
+                    title = s.title,
+                    artistId = s.artistId,
+                    artistName = s.artistName,
+                    albumId = s.albumId,
+                    albumTitle = s.albumTitle,
+                    genre = s.genre,
+                    coverImageUrl = s.coverImageUrl,
+                    durationMs = s.durationMs,
+                    lyrics = s.lyrics,
+                    isFeatured = s.isFeatured,
+                    downloadAllowed = s.downloadAllowed,
+                    playbackMode = s.playbackMode,
+                    publicTestFileId = s.publicTestFileId,
+                    playCount = s.playCount,
+                    cachedAtMs = now
+                )
+            }
+            viewModelScope.launch { runCatching { cachedCatalogDao.upsertAll(entities) } }
+        }
+
+    val dashboardState: StateFlow<UiState<CatalogDashboardData>> = combine(
+        songsFlow,
+        catalogRepository.observePublishedAlbums(),
+        catalogRepository.observePublishedArtists(),
+        catalogRepository.observeFeaturedPlaylists(),
+        _extraPagedSongs
+    ) { songs, albums, artists, featuredPlaylists, extra ->
+        val allSongs = (songs + extra).distinctBy { it.id }
+        val sortedRecent = allSongs.sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+        val trendingToday = allSongs.sortedByDescending { it.playsToday }.take(10)
+        val trendingWeek = allSongs.sortedByDescending { it.playsWeek }.take(10)
+        val trendingMonth = allSongs.sortedByDescending { it.playsMonth }.take(10)
+        val albumPlayMap = allSongs.groupBy { it.albumId ?: "" }
+            .mapValues { (_, list) -> list.sumOf { it.playCount } }
+        val popularAlbums = albums.sortedByDescending { albumPlayMap[it.id] ?: 0L }
+        val newReleases = albums.sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+        val genres = allSongs.map { it.genre }.filter { it.isNotBlank() }.distinct().sorted()
+
+        UiState.Success(
+            CatalogDashboardData(
+                songs = allSongs,
+                albums = albums,
+                artists = artists,
+                featuredPlaylists = featuredPlaylists,
+                trendingToday = trendingToday,
+                trendingWeek = trendingWeek,
+                trendingMonth = trendingMonth,
+                recentlyAdded = sortedRecent,
+                newReleases = newReleases,
+                popularAlbums = popularAlbums,
+                genres = genres
+            )
+        ) as UiState<CatalogDashboardData>
+    }.catch { error ->
+        val fsError = error.unwrapFirestoreException()
+        if (fsError == null && error is CancellationException) throw error
+        val root = fsError ?: error
+        Log.w(TAG, "Error observing music catalog", root)
+        emit(UiState.Error(root.message ?: "Unable to load music catalog"))
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000L),
+        initialValue = UiState.Loading
+    )
+
+    val cachedOfflineSongs: StateFlow<List<Song>> = cachedCatalogDao.observeCachedSongs()
+        .map { list ->
+            list.map { c ->
+                Song(
+                    id = c.songId,
+                    title = c.title,
+                    artistId = c.artistId,
+                    artistName = c.artistName,
+                    albumId = c.albumId,
+                    albumTitle = c.albumTitle,
+                    genre = c.genre,
+                    coverImageUrl = c.coverImageUrl,
+                    durationMs = c.durationMs,
+                    lyrics = c.lyrics,
+                    isPublished = true,
+                    isFeatured = c.isFeatured,
+                    downloadAllowed = c.downloadAllowed,
+                    playbackMode = c.playbackMode,
+                    publicTestFileId = c.publicTestFileId,
+                    playCount = c.playCount
+                )
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val favouriteIds: StateFlow<Set<String>> = combine(
+        favouriteDao.observeFavouriteIds().map { it.toSet() },
+        libraryRepository.observeFavouriteSongIds(currentUserId).map { it.toSet() }.catch { emit(emptySet()) }
+    ) { localFavs, remoteFavs ->
+        (localFavs + remoteFavs)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptySet())
+
+    val userPlaylists: StateFlow<List<UserPlaylist>> = combine(
+        localPlaylistDao.observePlaylists().map { list ->
+            list.map { p ->
+                UserPlaylist(
+                    id = p.playlistId,
+                    userId = currentUserId,
+                    name = p.name,
+                    coverImageUrl = p.coverImageUrl,
+                    songIds = if (p.songIdsCsv.isBlank()) emptyList() else p.songIdsCsv.split(",")
+                )
+            }
+        },
+        libraryRepository.observeUserPlaylists(currentUserId).catch { emit(emptyList()) }
+    ) { localPls, remotePls ->
+        (localPls + remotePls).distinctBy { it.id }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val playHistory: StateFlow<List<PlayHistoryEntry>> = libraryRepository.observePlayHistory(currentUserId)
+        .catch { emit(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val downloads: StateFlow<List<DownloadedSongEntity>> = downloadManager.observeDownloads()
+        .catch { emit(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    fun setSearchQuery(query: String) {
+        _searchQuery.value = query
+    }
+
+    fun setSortOption(option: SongSortOption) {
+        _sortOption.value = option
+    }
+
+    fun setSelectedGenre(genre: String?) {
+        _selectedGenre.value = genre
+    }
+
+    fun loadNextSongsPage() {
+        if (_isLoadingMore.value || !_hasMorePages.value) return
+        _isLoadingMore.value = true
+        viewModelScope.launch {
+            runCatching {
+                catalogRepository.fetchPublishedSongsPage(pageSize = 25L, lastSnapshot = lastPageCursor)
+            }.onSuccess { (page, cursor) ->
+                if (page.isEmpty()) {
+                    _hasMorePages.value = false
+                } else {
+                    lastPageCursor = cursor
+                    _extraPagedSongs.value = (_extraPagedSongs.value + page).distinctBy { it.id }
+                }
+            }
+            _isLoadingMore.value = false
+        }
+    }
+
+    fun toggleFavourite(songId: String) {
+        val isFav = favouriteIds.value.contains(songId)
+        viewModelScope.launch {
+            if (isFav) {
+                runCatching { favouriteDao.delete(songId) }
+            } else {
+                runCatching { favouriteDao.upsert(LocalFavouriteEntity(songId = songId, addedAtMs = System.currentTimeMillis())) }
+            }
+            if (!currentUserId.startsWith("guest")) {
+                runCatching { libraryRepository.toggleFavourite(songId, isFav) }
+                    .onFailure { _actionMessage.value = "Could not sync favourites." }
+            }
+        }
+    }
+
+    fun createPlaylist(name: String) {
+        if (name.isBlank()) return
+        viewModelScope.launch {
+            val playlistId = "playlist_${System.currentTimeMillis()}"
+            runCatching {
+                localPlaylistDao.upsert(
+                    LocalPlaylistEntity(
+                        playlistId = playlistId,
+                        name = name.trim(),
+                        coverImageUrl = "",
+                        songIdsCsv = "",
+                        createdAtMs = System.currentTimeMillis()
+                    )
+                )
+            }.onSuccess {
+                _actionMessage.value = "Playlist \"$name\" created."
+            }
+            if (!currentUserId.startsWith("guest")) {
+                runCatching { libraryRepository.createPlaylist(name) }
+            }
+        }
+    }
+
+    fun createPlaylistAndAddSong(name: String, songId: String) {
+        if (name.isBlank()) return
+        viewModelScope.launch {
+            val playlistId = "playlist_${System.currentTimeMillis()}"
+            runCatching {
+                localPlaylistDao.upsert(
+                    LocalPlaylistEntity(
+                        playlistId = playlistId,
+                        name = name.trim(),
+                        coverImageUrl = "",
+                        songIdsCsv = songId,
+                        createdAtMs = System.currentTimeMillis()
+                    )
+                )
+            }.onSuccess {
+                _actionMessage.value = "Added to \"$name\"."
+            }
+            if (!currentUserId.startsWith("guest")) {
+                runCatching {
+                    val id = libraryRepository.createPlaylist(name)
+                    libraryRepository.addSongToPlaylist(
+                        UserPlaylist(id = id, userId = currentUserId, name = name, songIds = emptyList()),
+                        songId
+                    )
+                }
+            }
+        }
+    }
+
+    fun addSongToPlaylist(playlist: UserPlaylist, songId: String) {
+        viewModelScope.launch {
+            val updatedIds = (playlist.songIds + songId).distinct()
+            runCatching {
+                localPlaylistDao.upsert(
+                    LocalPlaylistEntity(
+                        playlistId = playlist.id,
+                        name = playlist.name,
+                        coverImageUrl = playlist.coverImageUrl,
+                        songIdsCsv = updatedIds.joinToString(","),
+                        createdAtMs = System.currentTimeMillis()
+                    )
+                )
+            }.onSuccess {
+                _actionMessage.value = "Added to ${playlist.name}."
+            }
+            if (!currentUserId.startsWith("guest")) {
+                runCatching { libraryRepository.addSongToPlaylist(playlist, songId) }
+            }
+        }
+    }
+
+    fun removeSongFromPlaylist(playlist: UserPlaylist, songId: String) {
+        viewModelScope.launch {
+            val updatedIds = playlist.songIds.filterNot { it == songId }
+            runCatching {
+                localPlaylistDao.upsert(
+                    LocalPlaylistEntity(
+                        playlistId = playlist.id,
+                        name = playlist.name,
+                        coverImageUrl = playlist.coverImageUrl,
+                        songIdsCsv = updatedIds.joinToString(","),
+                        createdAtMs = System.currentTimeMillis()
+                    )
+                )
+            }.onSuccess {
+                _actionMessage.value = "Removed from ${playlist.name}."
+            }
+            if (!currentUserId.startsWith("guest")) {
+                runCatching { libraryRepository.removeSongFromPlaylist(playlist, songId) }
+            }
+        }
+    }
+
+    fun deletePlaylist(playlistId: String) {
+        viewModelScope.launch {
+            runCatching { localPlaylistDao.delete(playlistId) }
+            if (!currentUserId.startsWith("guest")) {
+                runCatching { libraryRepository.deletePlaylist(playlistId) }
+            }
+            _actionMessage.value = "Playlist deleted."
+        }
+    }
+
+    fun clearPlayHistory() {
+        viewModelScope.launch {
+            runCatching { libraryRepository.clearPlayHistory(currentUserId) }
+                .onSuccess { _actionMessage.value = "Listening history cleared." }
+        }
+    }
+
+    fun updateNotificationPreference(enabled: Boolean) {
+        viewModelScope.launch {
+            runCatching { libraryRepository.updateUserPreferences(notificationsEnabled = enabled) }
+                .onSuccess { _actionMessage.value = if (enabled) "Release alerts enabled." else "Release alerts paused." }
+        }
+    }
+
+    fun updatePreferredAudioQuality(quality: AudioQuality) {
+        viewModelScope.launch {
+            runCatching { libraryRepository.updateUserPreferences(preferredAudioQuality = quality) }
+                .onSuccess { _actionMessage.value = "Audio quality set to ${quality.label} (${quality.bitrateLabel})." }
+        }
+    }
+
+    fun startOrResumeDownload(
+        song: Song,
+        quality: AudioQuality,
+        backendBaseUrl: String,
+        allowPublicTestingMode: Boolean
+    ) {
+        downloadManager.startOrResumeDownload(
+            song = song,
+            preferredQuality = quality,
+            backendBaseUrl = backendBaseUrl,
+            allowPublicTestingMode = allowPublicTestingMode,
+            onError = { err -> _actionMessage.value = err }
+        )
+    }
+
+    fun pauseDownload(songId: String) = downloadManager.pauseDownload(songId)
+
+    fun deleteDownload(songId: String) = downloadManager.cancelAndDeleteDownload(songId)
+
+    fun clearAllDownloads() {
+        downloadManager.deleteAllDownloads()
+        _actionMessage.value = "All offline downloads cleared."
+    }
+
+    fun clearActionMessage() {
+        _actionMessage.value = null
+    }
+
+    fun filterAndSortSongs(songs: List<Song>): List<Song> {
+        val q = _searchQuery.value.trim().lowercase()
+        val genreFilter = _selectedGenre.value
+        val filtered = songs.filter { song ->
+            val matchesGenre = genreFilter == null || song.genre.equals(genreFilter, ignoreCase = true)
+            val matchesQuery = q.isEmpty() ||
+                song.title.lowercase().contains(q) ||
+                song.artistName.lowercase().contains(q) ||
+                (song.albumTitle?.lowercase()?.contains(q) == true) ||
+                song.genre.lowercase().contains(q)
+            matchesGenre && matchesQuery
+        }
+        return when (_sortOption.value) {
+            SongSortOption.RECENT -> filtered.sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+            SongSortOption.TITLE -> filtered.sortedBy { it.title.lowercase() }
+            SongSortOption.ARTIST -> filtered.sortedBy { it.artistName.lowercase() }
+            SongSortOption.POPULAR -> filtered.sortedByDescending { it.playCount }
+        }
+    }
+
+    private companion object {
+        const val TAG = "CatalogVM"
+    }
+}

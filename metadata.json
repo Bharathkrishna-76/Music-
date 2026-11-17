@@ -1,0 +1,6 @@
+{
+  "name": "Resonance",
+  "description": "Premium Android music streaming application for original compositions with Firebase Auth, Cloud Firestore, Media3 background playback, and Google Drive audio management.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

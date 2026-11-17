@@ -1,0 +1,205 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Registered listener or administrator profile stored in Firestore.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Firebase Auth UID" },
+        "displayName": { "type": "string", "description": "User display name" },
+        "email": { "type": "string", "description": "User email address" },
+        "photoUrl": { "type": "string", "description": "Profile avatar URL" },
+        "role": { "type": "string", "enum": ["USER", "ADMIN"], "description": "Display role managed server-side" },
+        "notificationsEnabled": { "type": "boolean", "description": "New release notification preference" },
+        "preferredAudioQuality": { "type": "string", "enum": ["LOW", "MEDIUM", "HIGH"], "description": "Preferred streaming audio quality" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update" }
+      },
+      "required": ["uid", "displayName", "email", "role", "notificationsEnabled", "preferredAudioQuality", "createdAt", "updatedAt"]
+    },
+    "Artist": {
+      "title": "Artist",
+      "description": "Original music composer or artist profile.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "biography": { "type": "string" },
+        "photoUrl": { "type": "string" },
+        "genre": { "type": "string" },
+        "isPublished": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "biography", "photoUrl", "genre", "isPublished", "createdAt", "updatedAt"]
+    },
+    "Album": {
+      "title": "Album",
+      "description": "Original music album or EP release.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "artistId": { "type": "string" },
+        "artistName": { "type": "string" },
+        "coverImageUrl": { "type": "string" },
+        "releaseDate": { "type": "string" },
+        "genre": { "type": "string" },
+        "isPublished": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "artistId", "artistName", "coverImageUrl", "releaseDate", "genre", "isPublished", "createdAt", "updatedAt"]
+    },
+    "Song": {
+      "title": "Song",
+      "description": "Published or draft original music composition metadata.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "artistId": { "type": "string" },
+        "artistName": { "type": "string" },
+        "albumId": { "type": "string" },
+        "albumTitle": { "type": "string" },
+        "genre": { "type": "string" },
+        "coverImageUrl": { "type": "string" },
+        "durationMs": { "type": "integer" },
+        "lyrics": { "type": "string" },
+        "isPublished": { "type": "boolean" },
+        "isFeatured": { "type": "boolean" },
+        "downloadAllowed": { "type": "boolean" },
+        "playbackMode": { "type": "string", "enum": ["BACKEND", "PUBLIC_TEST"] },
+        "publicTestFileId": { "type": "string" },
+        "availableQualities": { "type": "array" },
+        "playCount": { "type": "integer" },
+        "playsToday": { "type": "integer" },
+        "playsWeek": { "type": "integer" },
+        "playsMonth": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "artistId", "artistName", "genre", "coverImageUrl", "durationMs", "lyrics", "isPublished", "isFeatured", "downloadAllowed", "playbackMode", "availableQualities", "playCount", "playsToday", "playsWeek", "playsMonth", "createdAt", "updatedAt"]
+    },
+    "SongSource": {
+      "title": "SongSource",
+      "description": "Admin-only private Google Drive file IDs and multi-bitrate references.",
+      "type": "object",
+      "properties": {
+        "songId": { "type": "string" },
+        "driveFileId": { "type": "string" },
+        "lowQualityFileId": { "type": "string" },
+        "mediumQualityFileId": { "type": "string" },
+        "highQualityFileId": { "type": "string" },
+        "backendEndpointPath": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["songId", "driveFileId", "updatedAt"]
+    },
+    "FeaturedPlaylist": {
+      "title": "FeaturedPlaylist",
+      "description": "Admin-curated featured or recommended playlist.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "coverImageUrl": { "type": "string" },
+        "songIds": { "type": "array" },
+        "isPublished": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "description", "coverImageUrl", "songIds", "isPublished", "createdAt", "updatedAt"]
+    },
+    "Playlist": {
+      "title": "Playlist",
+      "description": "User-created personal playlist.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "coverImageUrl": { "type": "string" },
+        "songIds": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "coverImageUrl", "songIds", "createdAt", "updatedAt"]
+    },
+    "PlayHistory": {
+      "title": "PlayHistory",
+      "description": "User listening history and last playback position.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "songId": { "type": "string" },
+        "songTitle": { "type": "string" },
+        "artistName": { "type": "string" },
+        "coverImageUrl": { "type": "string" },
+        "lastPlayedAt": { "type": "string", "format": "date-time" },
+        "lastPositionMs": { "type": "integer" }
+      },
+      "required": ["userId", "songId", "songTitle", "artistName", "coverImageUrl", "lastPlayedAt", "lastPositionMs"]
+    },
+    "Favourites": {
+      "title": "Favourites",
+      "description": "Per-user favourite song IDs.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "songIds": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "songIds", "updatedAt"]
+    },
+    "PlayEvent": {
+      "title": "PlayEvent",
+      "description": "Append-only listening telemetry event processed server-side for trending analytics.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "songId": { "type": "string" },
+        "playedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "songId", "playedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "User profiles isolated to owner and admins."
+    },
+    "/artists/{artistId}": {
+      "schema": { "$ref": "#/entities/Artist" },
+      "description": "Published artist profiles managed by admins."
+    },
+    "/albums/{albumId}": {
+      "schema": { "$ref": "#/entities/Album" },
+      "description": "Published album releases managed by admins."
+    },
+    "/songs/{songId}": {
+      "schema": { "$ref": "#/entities/Song" },
+      "description": "Original compositions catalog without private Drive credentials."
+    },
+    "/songSources/{songId}": {
+      "schema": { "$ref": "#/entities/SongSource" },
+      "description": "Private Google Drive file IDs accessible only to admins and backend."
+    },
+    "/featuredPlaylists/{playlistId}": {
+      "schema": { "$ref": "#/entities/FeaturedPlaylist" },
+      "description": "Admin-curated featured playlists."
+    },
+    "/playlists/{playlistId}": {
+      "schema": { "$ref": "#/entities/Playlist" },
+      "description": "Listener personal playlists."
+    },
+    "/playHistory/{historyId}": {
+      "schema": { "$ref": "#/entities/PlayHistory" },
+      "description": "Listener playback history and resume positions."
+    },
+    "/favourites/{userId}": {
+      "schema": { "$ref": "#/entities/Favourites" },
+      "description": "Listener favourite tracks."
+    },
+    "/playEvents/{eventId}": {
+      "schema": { "$ref": "#/entities/PlayEvent" },
+      "description": "Append-only playback events for server-side trending calculation."
+    }
+  }
+}
