@@ -150,14 +150,39 @@
     },
     "PlayEvent": {
       "title": "PlayEvent",
-      "description": "Append-only listening telemetry event processed server-side for trending analytics.",
+      "description": "Append-only listening telemetry event processed for trending and daily watch-time analytics.",
       "type": "object",
       "properties": {
         "userId": { "type": "string" },
         "songId": { "type": "string" },
-        "playedAt": { "type": "string", "format": "date-time" }
+        "playedAt": { "type": "string", "format": "date-time" },
+        "durationMs": { "type": "integer", "description": "Optional listened duration in milliseconds" },
+        "dayKey": { "type": "string", "description": "Optional yyyy-MM-dd activity date key" },
+        "songTitle": { "type": "string" },
+        "artistName": { "type": "string" },
+        "userDisplayName": { "type": "string" }
       },
       "required": ["userId", "songId", "playedAt"]
+    },
+    "ListeningStats": {
+      "title": "ListeningStats",
+      "description": "Per-user daily listening streak, watch time totals, and unlocked achievement badges.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "currentStreak": { "type": "integer" },
+        "longestStreak": { "type": "integer" },
+        "lastActiveDate": { "type": "string" },
+        "totalListenMs": { "type": "integer" },
+        "todayListenMs": { "type": "integer" },
+        "todayDate": { "type": "string" },
+        "totalSongsPlayed": { "type": "integer" },
+        "activeDays": { "type": "array" },
+        "unlockedBadges": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "currentStreak", "longestStreak", "lastActiveDate", "totalListenMs", "todayListenMs", "todayDate", "totalSongsPlayed", "activeDays", "unlockedBadges", "updatedAt"]
     }
   },
   "firestore": {
@@ -199,7 +224,11 @@
     },
     "/playEvents/{eventId}": {
       "schema": { "$ref": "#/entities/PlayEvent" },
-      "description": "Append-only playback events for server-side trending calculation."
+      "description": "Append-only playback events for trending and watch-time analytics."
+    },
+    "/listeningStats/{userId}": {
+      "schema": { "$ref": "#/entities/ListeningStats" },
+      "description": "Per-user daily listening streak, watch time, and unlocked achievements."
     }
   }
 }

@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -13,6 +14,9 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -63,11 +67,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -95,9 +96,9 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
@@ -107,25 +108,26 @@ import com.example.service.AudioEffectsState
 import com.example.service.PlaybackSnapshot
 import com.example.ui.components.AnimatedEqualizerBars
 import com.example.ui.components.AnimatedFavouriteButton
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import com.example.ui.components.LocalResponsiveWindowInfo
+import com.example.ui.components.NeumorphicCard
+import com.example.ui.components.NeumorphicChip
+import com.example.ui.components.NeumorphicIconButton
 import com.example.ui.components.ResonanceArtwork
 import com.example.ui.components.formatDurationMs
+import com.example.ui.components.neumorphicRaised
 import com.example.ui.theme.AmberWarning
-import com.example.ui.theme.CharcoalDeep
-import com.example.ui.theme.CharcoalElevated
-import com.example.ui.theme.CharcoalSurface
-import com.example.ui.theme.CyanAccent
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.EmeraldSuccess
-import com.example.ui.theme.GlassBorder
+import com.example.ui.theme.LocalNeumorphicColors
 import com.example.ui.theme.LocalReduceMotion
 import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.ResonanceGradients
 import com.example.ui.theme.RoseFavourite
-import com.example.ui.theme.TextMuted
-import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
-import com.example.ui.theme.VioletPrimary
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun FullScreenPlayerSheet(
     playback: PlaybackSnapshot,
@@ -156,6 +158,8 @@ fun FullScreenPlayerSheet(
     onOpenLyricsOverlay: () -> Unit = {}
 ) {
     BackHandler(onBack = onCollapse)
+    val neu = LocalNeumorphicColors.current
+    val responsive = LocalResponsiveWindowInfo.current
 
     val song = playback.currentSong
     if (song == null) {
@@ -187,7 +191,7 @@ fun FullScreenPlayerSheet(
         label = "vinyl_angle"
     )
     val playBtnScale by animateFloatAsState(
-        targetValue = if (playback.isPlaying && !reduceMotion) 1.06f else 1f,
+        targetValue = if (playback.isPlaying && !reduceMotion) 1.05f else 1f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
         label = "play_btn_scale"
     )
@@ -197,10 +201,20 @@ fun FullScreenPlayerSheet(
     val durationMs = playback.durationMs.coerceAtLeast(song.durationMs).coerceAtLeast(1L)
     val displayedPosition = if (isScrubbing) scrubPositionMs.toLong() else playback.positionMs.coerceIn(0L, durationMs)
 
+    val platterSize = responsive.vinylPlatterSize
+    val glowSize = platterSize + 24.dp
+    val artworkSize = (platterSize.value * 0.72f).dp
+    val centerHoleSize = (platterSize.value * 0.085f).coerceAtLeast(14f).dp
+    val needsScrollablePlayer = responsive.isShortHeight || responsive.isLandscape || responsive.isLargeFontScale
+    val horizPad = if (responsive.isSmallWidth) 14.dp else 22.dp
+    val primaryPlayBtnSize = if (responsive.isSmallWidth || responsive.isShortHeight) 62.dp else 70.dp
+    val skipBtnSize = if (responsive.isSmallWidth || responsive.isShortHeight) 46.dp else 52.dp
+    val auxBtnSize = if (responsive.isSmallWidth || responsive.isShortHeight) 40.dp else 44.dp
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(ResonanceGradients.DeepBackdrop)
+            .background(ResonanceGradients.adaptiveBackdrop())
             .statusBarsPadding()
             .navigationBarsPadding()
             .testTag("full_screen_player")
@@ -210,7 +224,14 @@ fun FullScreenPlayerSheet(
                 .fillMaxSize()
                 .widthIn(max = 600.dp)
                 .align(Alignment.Center)
-                .padding(horizontal = 22.dp, vertical = 12.dp),
+                .then(
+                    if (needsScrollablePlayer && !showLyrics) {
+                        Modifier.verticalScroll(rememberScrollState())
+                    } else {
+                        Modifier
+                    }
+                )
+                .padding(horizontal = horizPad, vertical = if (responsive.isShortHeight) 8.dp else 12.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             // Top bar
@@ -219,49 +240,53 @@ fun FullScreenPlayerSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                IconButton(
+                NeumorphicIconButton(
                     onClick = onCollapse,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("player_collapse_button")
+                    size = auxBtnSize,
+                    modifier = Modifier.testTag("player_collapse_button")
                 ) {
-                    Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Minimize player", tint = TextPrimary)
+                    Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Minimize player", tint = neu.textPrimary)
                 }
 
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
+                ) {
                     Text(
                         text = "NOW PLAYING",
                         style = MaterialTheme.typography.labelSmall,
-                        color = VioletPrimary
+                        color = neu.accent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     val modeTag = when {
                         playback.isOfflinePlayback -> "Offline Storage"
-                        playback.isTestingStreamMode -> "Public Test Mode"
+                        playback.isTestingStreamMode -> "Direct Drive Stream"
                         else -> "Studio Stream"
                     }
                     Text(
                         text = modeTag,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = TextSecondary
+                        color = neu.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
-                IconButton(
+                NeumorphicIconButton(
                     onClick = { showQueueSheet = true },
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("player_queue_button")
+                    size = auxBtnSize,
+                    modifier = Modifier.testTag("player_queue_button")
                 ) {
-                    Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = "Open playback queue", tint = TextPrimary)
+                    Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = "Open playback queue", tint = neu.textPrimary)
                 }
             }
 
             // Playback error banner
             AnimatedVisibility(visible = !playback.playbackError.isNullOrBlank()) {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = RoseFavourite.copy(alpha = 0.16f),
-                    border = BorderStroke(1.dp, RoseFavourite.copy(alpha = 0.55f)),
+                NeumorphicCard(
+                    cornerRadius = 16.dp,
+                    accentBorder = RoseFavourite.copy(alpha = 0.55f),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -272,24 +297,31 @@ fun FullScreenPlayerSheet(
                         Text(
                             text = playback.playbackError.orEmpty(),
                             style = MaterialTheme.typography.bodyMedium,
-                            color = TextPrimary,
+                            color = neu.textPrimary,
                             modifier = Modifier.weight(1f)
                         )
                         TextButton(onClick = onRetry) {
-                            Icon(Icons.Filled.Refresh, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Filled.Refresh, contentDescription = null, tint = neu.accentCyan, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("Retry", color = CyanAccent)
+                            Text("Retry", color = neu.accentCyan)
                         }
                     }
                 }
             }
 
             // Center Artwork OR Synchronized Lyrics
-            Box(
-                modifier = Modifier
+            val centerModifier = if (needsScrollablePlayer && !showLyrics) {
+                Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 8.dp)
+            } else {
+                Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .padding(vertical = 12.dp),
+                    .padding(vertical = if (responsive.isShortHeight) 6.dp else 12.dp)
+            }
+            Box(
+                modifier = centerModifier,
                 contentAlignment = Alignment.Center
             ) {
                 this@Column.AnimatedVisibility(
@@ -298,26 +330,31 @@ fun FullScreenPlayerSheet(
                     exit = fadeOut()
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        // Subtle violet/blue halo
                         Box(
                             modifier = Modifier
-                                .size(286.dp)
+                                .size(glowSize)
                                 .clip(CircleShape)
                                 .background(
                                     Brush.radialGradient(
                                         listOf(
-                                            VioletPrimary.copy(alpha = if (playback.isPlaying) 0.35f else 0.14f),
-                                            ElectricBlue.copy(alpha = 0.12f),
+                                            neu.accent.copy(alpha = if (playback.isPlaying) 0.30f else 0.12f),
+                                            ElectricBlue.copy(alpha = 0.10f),
                                             Color.Transparent
                                         )
                                     )
                                 )
                         )
-                        // Rotating vinyl outer disc
+                        // Neumorphic Vinyl Platter
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .size(258.dp)
+                                .size(platterSize)
+                                .neumorphicRaised(
+                                    cornerRadius = platterSize / 2,
+                                    shadowBlur = 14.dp,
+                                    offset = 6.dp,
+                                    surfaceColor = neu.surface
+                                )
                                 .rotate(if (playback.isPlaying && !reduceMotion) vinylAngle else 0f)
                                 .clip(CircleShape)
                                 .background(
@@ -331,21 +368,21 @@ fun FullScreenPlayerSheet(
                                         )
                                     )
                                 )
-                                .border(2.dp, GlassBorder, CircleShape)
+                                .border(2.dp, neu.borderHighlight, CircleShape)
                         ) {
                             ResonanceArtwork(
                                 imageUrl = song.coverImageUrl,
                                 contentDescription = "${song.title} vinyl artwork",
                                 isPlayingActive = playback.isPlaying,
                                 shape = CircleShape,
-                                modifier = Modifier.size(188.dp)
+                                modifier = Modifier.size(artworkSize)
                             )
                             Box(
                                 modifier = Modifier
-                                    .size(22.dp)
+                                    .size(centerHoleSize)
                                     .clip(CircleShape)
                                     .background(ObsidianBlack)
-                                    .border(2.dp, VioletPrimary.copy(alpha = 0.8f), CircleShape)
+                                    .border(2.dp, neu.accent.copy(alpha = 0.85f), CircleShape)
                             )
                         }
                     }
@@ -366,7 +403,7 @@ fun FullScreenPlayerSheet(
             }
 
             // Song Info + Quick Actions
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(if (responsive.isShortHeight) 8.dp else 12.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -376,20 +413,20 @@ fun FullScreenPlayerSheet(
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
                                 text = song.title,
-                                style = MaterialTheme.typography.headlineMedium,
-                                color = TextPrimary,
+                                style = if (responsive.isSmallWidth) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
+                                color = neu.textPrimary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false)
                             )
                             if (playback.isPlaying) {
-                                AnimatedEqualizerBars(isPlaying = true, maxHeight = 16.dp)
+                                AnimatedEqualizerBars(isPlaying = true, barColor = neu.accent, maxHeight = 16.dp)
                             }
                         }
                         Text(
                             text = song.artistName + (song.albumTitle?.let { " • $it" } ?: ""),
                             style = MaterialTheme.typography.bodyLarge,
-                            color = VioletPrimary,
+                            color = neu.accent,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier
@@ -415,7 +452,7 @@ fun FullScreenPlayerSheet(
                             Icon(
                                 imageVector = if (isDownloaded) Icons.Filled.DownloadDone else Icons.Filled.Download,
                                 contentDescription = if (isDownloaded) "Downloaded offline" else "Download song",
-                                tint = if (isDownloaded) EmeraldSuccess else TextSecondary
+                                tint = if (isDownloaded) EmeraldSuccess else neu.textSecondary
                             )
                         }
                         IconButton(
@@ -424,7 +461,7 @@ fun FullScreenPlayerSheet(
                                 .minimumInteractiveComponentSize()
                                 .testTag("player_share_button")
                         ) {
-                            Icon(Icons.Filled.Share, contentDescription = "Share song", tint = TextSecondary)
+                            Icon(Icons.Filled.Share, contentDescription = "Share song", tint = neu.textSecondary)
                         }
                     }
                 }
@@ -443,9 +480,9 @@ fun FullScreenPlayerSheet(
                         },
                         valueRange = 0f..durationMs.toFloat(),
                         colors = SliderDefaults.colors(
-                            thumbColor = VioletPrimary,
-                            activeTrackColor = VioletPrimary,
-                            inactiveTrackColor = CharcoalElevated
+                            thumbColor = neu.accent,
+                            activeTrackColor = neu.accent,
+                            inactiveTrackColor = neu.elevated
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -458,101 +495,99 @@ fun FullScreenPlayerSheet(
                         Text(
                             text = formatDurationMs(displayedPosition),
                             style = MaterialTheme.typography.labelSmall,
-                            color = TextSecondary
+                            color = neu.textSecondary
                         )
                         Text(
                             text = formatDurationMs(durationMs),
                             style = MaterialTheme.typography.labelSmall,
-                            color = TextSecondary
+                            color = neu.textSecondary
                         )
                     }
                 }
 
-                // Primary transport controls
+                // Primary Neumorphic Transport Controls
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    IconButton(
+                    NeumorphicIconButton(
                         onClick = onToggleShuffle,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("player_shuffle_button")
+                        size = auxBtnSize,
+                        isActive = playback.shuffleEnabled,
+                        modifier = Modifier.testTag("player_shuffle_button")
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Shuffle,
                             contentDescription = "Shuffle",
-                            tint = if (playback.shuffleEnabled) CyanAccent else TextSecondary
+                            tint = if (playback.shuffleEnabled) neu.accentCyan else neu.textSecondary,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
 
-                    IconButton(
+                    NeumorphicIconButton(
                         onClick = onPrevious,
-                        modifier = Modifier
-                            .size(52.dp)
-                            .testTag("player_previous_button")
+                        size = skipBtnSize,
+                        modifier = Modifier.testTag("player_previous_button")
                     ) {
                         Icon(
                             imageVector = Icons.Filled.SkipPrevious,
                             contentDescription = "Previous track",
-                            tint = TextPrimary,
-                            modifier = Modifier.size(34.dp)
+                            tint = neu.textPrimary,
+                            modifier = Modifier.size(28.dp)
                         )
                     }
 
-                    Surface(
+                    NeumorphicIconButton(
                         onClick = onTogglePlayPause,
-                        shape = CircleShape,
-                        color = Color.Transparent,
-                        shadowElevation = 10.dp,
+                        size = primaryPlayBtnSize,
+                        isAccent = true,
                         modifier = Modifier
-                            .size(68.dp)
                             .scale(playBtnScale)
                             .testTag("player_play_pause_button")
                     ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(ResonanceGradients.AccentSweep)
-                        ) {
-                            if (playback.isBuffering) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(28.dp),
-                                    color = ObsidianBlack,
-                                    strokeWidth = 3.dp
-                                )
-                            } else {
+                        if (playback.isBuffering) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(28.dp),
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                strokeWidth = 3.dp
+                            )
+                        } else {
+                            AnimatedContent(
+                                targetState = playback.isPlaying,
+                                transitionSpec = {
+                                    (fadeIn(tween(170)) + scaleIn(initialScale = 0.65f)) togetherWith
+                                        (fadeOut(tween(120)) + scaleOut(targetScale = 0.65f))
+                                },
+                                label = "player_play_morph"
+                            ) { playing ->
                                 Icon(
-                                    imageVector = if (playback.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                                    contentDescription = if (playback.isPlaying) "Pause" else "Play",
-                                    tint = ObsidianBlack,
-                                    modifier = Modifier.size(36.dp)
+                                    imageVector = if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                    contentDescription = if (playing) "Pause" else "Play",
+                                    modifier = Modifier.size(34.dp)
                                 )
                             }
                         }
                     }
 
-                    IconButton(
+                    NeumorphicIconButton(
                         onClick = onNext,
-                        modifier = Modifier
-                            .size(52.dp)
-                            .testTag("player_next_button")
+                        size = skipBtnSize,
+                        modifier = Modifier.testTag("player_next_button")
                     ) {
                         Icon(
                             imageVector = Icons.Filled.SkipNext,
                             contentDescription = "Next track",
-                            tint = TextPrimary,
-                            modifier = Modifier.size(34.dp)
+                            tint = neu.textPrimary,
+                            modifier = Modifier.size(28.dp)
                         )
                     }
 
-                    IconButton(
+                    NeumorphicIconButton(
                         onClick = onCycleRepeat,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("player_repeat_button")
+                        size = auxBtnSize,
+                        isActive = playback.repeatMode != Player.REPEAT_MODE_OFF,
+                        modifier = Modifier.testTag("player_repeat_button")
                     ) {
                         val repeatIcon = if (playback.repeatMode == Player.REPEAT_MODE_ONE) {
                             Icons.Filled.RepeatOne
@@ -562,29 +597,26 @@ fun FullScreenPlayerSheet(
                         Icon(
                             imageVector = repeatIcon,
                             contentDescription = "Repeat mode",
-                            tint = if (playback.repeatMode != Player.REPEAT_MODE_OFF) CyanAccent else TextSecondary
+                            tint = if (playback.repeatMode != Player.REPEAT_MODE_OFF) neu.accentCyan else neu.textSecondary,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
 
-                // Utility strip: Lyrics, Equalizer, Sleep Timer
-                Row(
+                // Utility strip: Lyrics, Equalizer, Sleep Timer (FlowRow so 320dp and large fonts wrap cleanly)
+                FlowRow(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     UtilityChipButton(
                         icon = Icons.Filled.Lyrics,
-                        label = if (showLyrics) "Artwork" else "Lyrics",
+                        label = if (showLyrics) "Full Lyrics" else "Lyrics",
                         active = showLyrics,
                         onClick = {
-                            if (!showLyrics) {
-                                showLyrics = true
-                            } else {
-                                onOpenLyricsOverlay()
-                            }
+                            if (!showLyrics) showLyrics = true else onOpenLyricsOverlay()
                         },
                         testTag = "player_lyrics_toggle"
                     )
@@ -655,34 +687,19 @@ fun FullScreenPlayerSheet(
 
 @Composable
 private fun UtilityChipButton(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     label: String,
     active: Boolean,
     onClick: () -> Unit,
     testTag: String
 ) {
-    Surface(
+    NeumorphicChip(
+        label = label,
+        selected = active,
         onClick = onClick,
-        shape = RoundedCornerShape(50),
-        color = if (active) VioletPrimary.copy(alpha = 0.22f) else CharcoalSurface.copy(alpha = 0.7f),
-        border = BorderStroke(1.dp, if (active) VioletPrimary else GlassBorder),
-        modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .testTag(testTag)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Icon(icon, contentDescription = null, tint = if (active) VioletPrimary else TextSecondary, modifier = Modifier.size(16.dp))
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                color = if (active) VioletPrimary else TextSecondary
-            )
-        }
-    }
+        leadingIcon = { Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp)) },
+        modifier = Modifier.testTag(testTag)
+    )
 }
 
 @Composable
@@ -692,6 +709,7 @@ private fun SynchronizedLyricsPanel(
     onSeekToLine: (Long) -> Unit,
     onOpenOverlay: () -> Unit
 ) {
+    val neu = LocalNeumorphicColors.current
     val lyricsToParse = rawLyrics.ifBlank { LyricsParser.DEMO_LRC_LYRICS }
     val isDemo = rawLyrics.isBlank()
     val lines = remember(lyricsToParse) { LyricsParser.parse(lyricsToParse) }
@@ -704,10 +722,8 @@ private fun SynchronizedLyricsPanel(
         }
     }
 
-    Surface(
-        shape = RoundedCornerShape(22.dp),
-        color = CharcoalSurface.copy(alpha = 0.88f),
-        border = BorderStroke(1.dp, GlassBorder),
+    NeumorphicCard(
+        cornerRadius = 22.dp,
         modifier = Modifier.fillMaxSize()
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -721,16 +737,19 @@ private fun SynchronizedLyricsPanel(
                 Text(
                     text = if (isDemo) "Preview Lyrics" else "Synchronized Lyrics",
                     style = MaterialTheme.typography.labelMedium,
-                    color = CyanAccent
+                    color = neu.accentCyan,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
                 AssistChip(
                     onClick = onOpenOverlay,
-                    label = { Text("Immersive View ↗", style = MaterialTheme.typography.labelSmall) },
+                    label = { Text("Immersive View ↗", style = MaterialTheme.typography.labelSmall, maxLines = 1) },
                     colors = AssistChipDefaults.assistChipColors(
-                        containerColor = VioletPrimary.copy(alpha = 0.2f),
-                        labelColor = TextPrimary
+                        containerColor = neu.accent.copy(alpha = 0.16f),
+                        labelColor = neu.textPrimary
                     ),
-                    border = BorderStroke(1.dp, VioletPrimary.copy(alpha = 0.5f))
+                    border = BorderStroke(1.dp, neu.accent.copy(alpha = 0.5f))
                 )
             }
 
@@ -747,9 +766,9 @@ private fun SynchronizedLyricsPanel(
                         style = if (isActive) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleMedium,
                         fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.Medium,
                         color = when {
-                            isActive -> CyanAccent
-                            line.timestampMs != null && index < activeIdx -> TextSecondary.copy(alpha = 0.6f)
-                            else -> TextPrimary.copy(alpha = 0.85f)
+                            isActive -> neu.accentCyan
+                            line.timestampMs != null && index < activeIdx -> neu.textSecondary.copy(alpha = 0.6f)
+                            else -> neu.textPrimary.copy(alpha = 0.85f)
                         },
                         modifier = Modifier
                             .fillMaxWidth()
@@ -774,32 +793,37 @@ private fun QueueManagementBottomSheet(
     onMove: (Int, Int) -> Unit,
     onRemove: (Int) -> Unit
 ) {
+    val neu = LocalNeumorphicColors.current
+    val responsive = LocalResponsiveWindowInfo.current
+    val maxQueueHeight = if (responsive.isShortHeight) 220.dp else 360.dp
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = CharcoalDeep,
-        contentColor = TextPrimary
+        containerColor = neu.surface,
+        contentColor = neu.textPrimary
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp)
+                .navigationBarsPadding()
+                .padding(horizontal = responsive.horizontalPadding)
+                .padding(bottom = 24.dp)
         ) {
-            Text("Up Next Queue (${queue.size})", style = MaterialTheme.typography.titleLarge, color = TextPrimary)
+            Text("Up Next Queue (${queue.size})", style = MaterialTheme.typography.titleLarge, color = neu.textPrimary)
             Spacer(modifier = Modifier.height(12.dp))
             LazyColumn(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.height(340.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = maxQueueHeight)
             ) {
                 itemsIndexed(queue, key = { idx, s -> "${s.id}_$idx" }) { index, item ->
                     val isCurrent = index == currentIndex
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (isCurrent) CharcoalElevated else CharcoalSurface,
-                        border = BorderStroke(1.dp, if (isCurrent) VioletPrimary else GlassBorder),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onSelectIndex(index) }
+                    NeumorphicCard(
+                        onClick = { onSelectIndex(index) },
+                        cornerRadius = 14.dp,
+                        surfaceColor = if (isCurrent) neu.elevated else neu.surface,
+                        accentBorder = if (isCurrent) neu.accent else null,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
                             modifier = Modifier.padding(10.dp),
@@ -815,26 +839,26 @@ private fun QueueManagementBottomSheet(
                                 Text(
                                     text = item.title,
                                     style = MaterialTheme.typography.titleMedium,
-                                    color = if (isCurrent) VioletPrimary else TextPrimary,
+                                    color = if (isCurrent) neu.accent else neu.textPrimary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     text = item.artistName,
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = TextSecondary,
+                                    color = neu.textSecondary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
                             if (index > 0) {
                                 IconButton(onClick = { onMove(index, index - 1) }) {
-                                    Icon(Icons.Filled.ArrowUpward, contentDescription = "Move up", tint = TextSecondary)
+                                    Icon(Icons.Filled.ArrowUpward, contentDescription = "Move up", tint = neu.textSecondary)
                                 }
                             }
                             if (index < queue.lastIndex) {
                                 IconButton(onClick = { onMove(index, index + 1) }) {
-                                    Icon(Icons.Filled.ArrowDownward, contentDescription = "Move down", tint = TextSecondary)
+                                    Icon(Icons.Filled.ArrowDownward, contentDescription = "Move down", tint = neu.textSecondary)
                                 }
                             }
                             if (!isCurrent && queue.size > 1) {
@@ -858,22 +882,26 @@ fun EqualizerBottomSheet(
     onApplyPreset: (String, Int, Int) -> Unit,
     onSetCustomBand: (Int, Int) -> Unit
 ) {
+    val neu = LocalNeumorphicColors.current
+    val responsive = LocalResponsiveWindowInfo.current
     var bass by remember(state.bassBoostStrength) { mutableIntStateOf(state.bassBoostStrength) }
     var treble by remember(state.trebleLevel) { mutableIntStateOf(state.trebleLevel) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = CharcoalDeep,
-        contentColor = TextPrimary
+        containerColor = neu.surface,
+        contentColor = neu.textPrimary
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp)
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = responsive.horizontalPadding)
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Text("Studio Audio Equalizer", style = MaterialTheme.typography.titleLarge, color = TextPrimary)
+            Text("Studio Audio Equalizer", style = MaterialTheme.typography.titleLarge, color = neu.textPrimary)
 
             if (!state.isSupported) {
                 Surface(
@@ -883,9 +911,9 @@ fun EqualizerBottomSheet(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "Hardware audio effects initialize once playback starts, or this device/emulator lacks hardware Equalizer support. Preferences are saved.",
+                        text = "Hardware audio effects initialize once playback starts, or this device lacks hardware Equalizer support. Preferences are saved.",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = TextPrimary,
+                        color = neu.textPrimary,
                         modifier = Modifier.padding(12.dp)
                     )
                 }
@@ -896,20 +924,16 @@ fun EqualizerBottomSheet(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 state.presetNames.forEach { preset ->
-                    FilterChip(
+                    NeumorphicChip(
+                        label = preset,
                         selected = state.selectedPreset == preset,
-                        onClick = { onApplyPreset(preset, bass, treble) },
-                        label = { Text(preset) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = VioletPrimary.copy(alpha = 0.25f),
-                            selectedLabelColor = VioletPrimary
-                        )
+                        onClick = { onApplyPreset(preset, bass, treble) }
                     )
                 }
             }
 
             Column {
-                Text("Bass Boost (${bass / 10}%)", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+                Text("Bass Boost (${bass / 10}%)", style = MaterialTheme.typography.labelLarge, color = neu.textPrimary)
                 Slider(
                     value = bass.toFloat(),
                     onValueChange = { bass = it.toInt() },
@@ -919,7 +943,7 @@ fun EqualizerBottomSheet(
             }
 
             Column {
-                Text("Treble Lift (${treble / 100} dB)", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+                Text("Treble Lift (${treble / 100} dB)", style = MaterialTheme.typography.labelLarge, color = neu.textPrimary)
                 Slider(
                     value = treble.toFloat(),
                     onValueChange = { treble = it.toInt() },
@@ -929,10 +953,10 @@ fun EqualizerBottomSheet(
             }
 
             if (state.isSupported && state.bandLevels.isNotEmpty()) {
-                Text("Graphic Bands", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
+                Text("Graphic Bands", style = MaterialTheme.typography.labelLarge, color = neu.textSecondary)
                 state.bandLevels.forEachIndexed { idx, level ->
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("B${idx + 1}", style = MaterialTheme.typography.labelSmall, color = CyanAccent, modifier = Modifier.width(26.dp))
+                        Text("B${idx + 1}", style = MaterialTheme.typography.labelSmall, color = neu.accentCyan, modifier = Modifier.width(26.dp))
                         Slider(
                             value = level.toFloat(),
                             onValueChange = { onSetCustomBand(idx, it.toInt()) },
@@ -954,20 +978,24 @@ private fun SleepTimerDialog(
     onStartTimer: (Int) -> Unit,
     onCancelTimer: () -> Unit
 ) {
+    val neu = LocalNeumorphicColors.current
     var customMinutes by remember { mutableStateOf("20") }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Sleep Timer") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 if (remainingMs > 0L) {
                     Text(
                         text = "Active countdown: ${(remainingMs / 60_000L) + 1} min remaining",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = CyanAccent
+                        color = neu.accentCyan
                     )
                 } else {
-                    Text("Pause playback automatically after:", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                    Text("Pause playback automatically after:", style = MaterialTheme.typography.bodyMedium, color = neu.textSecondary)
                 }
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -991,8 +1019,7 @@ private fun SleepTimerDialog(
                         onClick = {
                             val mins = customMinutes.toIntOrNull() ?: 0
                             if (mins > 0) onStartTimer(mins)
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = VioletPrimary, contentColor = ObsidianBlack)
+                        }
                     ) {
                         Text("Set")
                     }
@@ -1007,9 +1034,7 @@ private fun SleepTimerDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Close")
-            }
+            TextButton(onClick = onDismiss) { Text("Close") }
         }
     )
 }

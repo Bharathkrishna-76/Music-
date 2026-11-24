@@ -74,23 +74,35 @@ class DriveAwarePlaybackStreamProvider(
             )
         }
 
-        // 3. Optional Public Drive-Link Testing Mode (Explicitly separated from production mode)
-        if (allowPublicTestingMode &&
-            song.playbackMode == PlaybackMode.PUBLIC_TEST.raw &&
-            !song.publicTestFileId.isNullOrBlank()
-        ) {
-            val url = DriveLinkParser.buildPublicTestingStreamUrl(song.publicTestFileId)
+        // 3. Direct Google Drive Streaming (used seamlessly when no custom backend URL is set)
+        if (!song.publicTestFileId.isNullOrBlank()) {
+            val raw = song.publicTestFileId.trim()
+            val streamUrl = if (raw.startsWith("http://") || raw.startsWith("https://")) {
+                val parsed = DriveLinkParser.extractAndValidate(raw)
+                if (parsed is DriveLinkParser.ParseResult.Valid) {
+                    DriveLinkParser.buildPublicTestingStreamUrl(parsed.fileId)
+                } else {
+                    raw
+                }
+            } else {
+                val parsed = DriveLinkParser.extractAndValidate(raw)
+                if (parsed is DriveLinkParser.ParseResult.Valid) {
+                    DriveLinkParser.buildPublicTestingStreamUrl(parsed.fileId)
+                } else {
+                    DriveLinkParser.buildPublicTestingStreamUrl(raw)
+                }
+            }
             return PlaybackSourceResolution.Ready(
-                uri = Uri.parse(url),
+                uri = Uri.parse(streamUrl),
                 requiresAuthHeader = false,
                 isOfflineLocal = false,
-                isTestingMode = true
+                isTestingMode = song.playbackMode == PlaybackMode.PUBLIC_TEST.raw || allowPublicTestingMode
             )
         }
 
-        // 4. Honest error when neither backend endpoint nor public testing mode is configured
+        // 4. Honest error when neither backend endpoint nor Google Drive file ID is available
         return PlaybackSourceResolution.Unavailable(
-            "Streaming backend URL is not configured. Set your authenticated Google Drive streaming backend URL in Admin Settings, or enable Public Drive-Link Testing Mode for prototype playback."
+            "Audio stream unavailable for this track. Please update the Google Drive link in Admin Studio."
         )
     }
 }

@@ -59,6 +59,7 @@ data class Artist(
     val photoUrl: String = "",
     val genre: String = "",
     @get:PropertyName("isPublished")
+    @field:PropertyName("isPublished")
     val isPublished: Boolean = true,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -74,6 +75,7 @@ data class Album(
     val releaseDate: String = "",
     val genre: String = "",
     @get:PropertyName("isPublished")
+    @field:PropertyName("isPublished")
     val isPublished: Boolean = true,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -92,8 +94,10 @@ data class Song(
     val durationMs: Long = 0L,
     val lyrics: String = "",
     @get:PropertyName("isPublished")
+    @field:PropertyName("isPublished")
     val isPublished: Boolean = false,
     @get:PropertyName("isFeatured")
+    @field:PropertyName("isFeatured")
     val isFeatured: Boolean = false,
     val downloadAllowed: Boolean = true,
     val playbackMode: String = PlaybackMode.BACKEND.raw,
@@ -127,6 +131,7 @@ data class FeaturedPlaylist(
     val coverImageUrl: String = "",
     val songIds: List<String> = emptyList(),
     @get:PropertyName("isPublished")
+    @field:PropertyName("isPublished")
     val isPublished: Boolean = true,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -168,7 +173,29 @@ data class PlayEvent(
     @DocumentId val id: String = "",
     val userId: String = "",
     val songId: String = "",
-    @ServerTimestamp val playedAt: Timestamp? = null
+    @ServerTimestamp val playedAt: Timestamp? = null,
+    val durationMs: Long = 0L,
+    val dayKey: String = "",
+    val songTitle: String = "",
+    val artistName: String = "",
+    val userDisplayName: String = ""
+)
+
+@IgnoreExtraProperties
+data class UserListeningStats(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val displayName: String = "",
+    val currentStreak: Int = 0,
+    val longestStreak: Int = 0,
+    val lastActiveDate: String = "",
+    val totalListenMs: Long = 0L,
+    val todayListenMs: Long = 0L,
+    val todayDate: String = "",
+    val totalSongsPlayed: Int = 0,
+    val activeDays: List<String> = emptyList(),
+    val unlockedBadges: List<String> = emptyList(),
+    @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
 data class LyricLine(

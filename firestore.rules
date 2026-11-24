@@ -9,8 +9,12 @@ service cloud.firestore {
 
     // --- GLOBAL HARDENED HELPERS ---
 
+    // Require a non-anonymous authenticated account (blocks unauthenticated & anonymous clone scripts)
     function isSignedIn() {
-      return request.auth != null;
+      return request.auth != null &&
+             (!('firebase' in request.auth.token) ||
+              !('sign_in_provider' in request.auth.token.firebase) ||
+              request.auth.token.firebase.sign_in_provider != 'anonymous');
     }
 
     function incoming() {
@@ -23,6 +27,21 @@ service cloud.firestore {
 
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidDriveId(id) {
+      return id is string && id.size() >= 10 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isSafeUrl(url) {
+      return url is string &&
+             url.size() <= 1000 &&
+             (url == '' || url.matches('^https?://.*') || url.matches('^file://.*'));
+    }
+
+    // Anti-scraping query cap: prevents cloned clients from dumping entire catalog collections
+    function isBoundedQuery() {
+      return request.query.limit != null && request.query.limit <= 100;
     }
 
     // Trusted Admin Check:
@@ -46,7 +65,7 @@ service cloud.firestore {
       return data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
              data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
              data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
-             (!('photoUrl' in data) || data.photoUrl == null || (data.photoUrl is string && data.photoUrl.size() <= 1000)) &&
+             (!('photoUrl' in data) || data.photoUrl == null || isSafeUrl(data.photoUrl)) &&
              data.role in ['USER', 'ADMIN'] &&
              data.notificationsEnabled is bool &&
              data.preferredAudioQuality in ['LOW', 'MEDIUM', 'HIGH'] &&
@@ -57,7 +76,7 @@ service cloud.firestore {
     function isValidArtist(data) {
       return data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
              data.biography is string && data.biography.size() <= 4000 &&
-             data.photoUrl is string && data.photoUrl.size() <= 1000 &&
+             isSafeUrl(data.photoUrl) &&
              data.genre is string && data.genre.size() >= 1 && data.genre.size() <= 60 &&
              data.isPublished is bool &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
@@ -68,7 +87,7 @@ service cloud.firestore {
       return data.title is string && data.title.size() >= 1 && data.title.size() <= 150 &&
              isValidId(data.artistId) &&
              data.artistName is string && data.artistName.size() >= 1 && data.artistName.size() <= 120 &&
-             data.coverImageUrl is string && data.coverImageUrl.size() <= 1000 &&
+             isSafeUrl(data.coverImageUrl) &&
              data.releaseDate is string && data.releaseDate.size() <= 30 &&
              data.genre is string && data.genre.size() >= 1 && data.genre.size() <= 60 &&
              data.isPublished is bool &&
@@ -83,14 +102,14 @@ service cloud.firestore {
              (!('albumId' in data) || data.albumId == null || (data.albumId is string && data.albumId.size() <= 128)) &&
              (!('albumTitle' in data) || data.albumTitle == null || (data.albumTitle is string && data.albumTitle.size() <= 150)) &&
              data.genre is string && data.genre.size() >= 1 && data.genre.size() <= 60 &&
-             data.coverImageUrl is string && data.coverImageUrl.size() <= 1000 &&
+             isSafeUrl(data.coverImageUrl) &&
              data.durationMs is int && data.durationMs >= 0 && data.durationMs <= 86400000 &&
              data.lyrics is string && data.lyrics.size() <= 20000 &&
              data.isPublished is bool &&
              data.isFeatured is bool &&
              data.downloadAllowed is bool &&
              data.playbackMode in ['BACKEND', 'PUBLIC_TEST'] &&
-             (!('publicTestFileId' in data) || data.publicTestFileId == null || (data.publicTestFileId is string && data.publicTestFileId.size() <= 128)) &&
+             (!('publicTestFileId' in data) || data.publicTestFileId == null || isValidDriveId(data.publicTestFileId)) &&
              data.availableQualities is list && data.availableQualities.size() <= 3 &&
              (data.availableQualities.size() == 0 || data.availableQualities[0] is string) &&
              data.playCount is int && data.playCount >= 0 &&
@@ -103,10 +122,10 @@ service cloud.firestore {
 
     function isValidSongSource(data) {
       return isValidId(data.songId) &&
-             data.driveFileId is string && data.driveFileId.size() >= 5 && data.driveFileId.size() <= 128 &&
-             (!('lowQualityFileId' in data) || data.lowQualityFileId == null || (data.lowQualityFileId is string && data.lowQualityFileId.size() <= 128)) &&
-             (!('mediumQualityFileId' in data) || data.mediumQualityFileId == null || (data.mediumQualityFileId is string && data.mediumQualityFileId.size() <= 128)) &&
-             (!('highQualityFileId' in data) || data.highQualityFileId == null || (data.highQualityFileId is string && data.highQualityFileId.size() <= 128)) &&
+             isValidDriveId(data.driveFileId) &&
+             (!('lowQualityFileId' in data) || data.lowQualityFileId == null || isValidDriveId(data.lowQualityFileId)) &&
+             (!('mediumQualityFileId' in data) || data.mediumQualityFileId == null || isValidDriveId(data.mediumQualityFileId)) &&
+             (!('highQualityFileId' in data) || data.highQualityFileId == null || isValidDriveId(data.highQualityFileId)) &&
              (!('backendEndpointPath' in data) || data.backendEndpointPath == null || (data.backendEndpointPath is string && data.backendEndpointPath.size() <= 500)) &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -114,7 +133,7 @@ service cloud.firestore {
     function isValidFeaturedPlaylist(data) {
       return data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
              data.description is string && data.description.size() <= 500 &&
-             data.coverImageUrl is string && data.coverImageUrl.size() <= 1000 &&
+             isSafeUrl(data.coverImageUrl) &&
              data.songIds is list && data.songIds.size() <= 200 &&
              (data.songIds.size() == 0 || data.songIds[0] is string) &&
              data.isPublished is bool &&
@@ -125,7 +144,7 @@ service cloud.firestore {
     function isValidPlaylist(data) {
       return data.userId is string && data.userId == request.auth.uid &&
              data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
-             data.coverImageUrl is string && data.coverImageUrl.size() <= 1000 &&
+             isSafeUrl(data.coverImageUrl) &&
              data.songIds is list && data.songIds.size() <= 500 &&
              (data.songIds.size() == 0 || data.songIds[0] is string) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
@@ -137,7 +156,7 @@ service cloud.firestore {
              isValidId(data.songId) &&
              data.songTitle is string && data.songTitle.size() >= 1 && data.songTitle.size() <= 150 &&
              data.artistName is string && data.artistName.size() >= 1 && data.artistName.size() <= 120 &&
-             data.coverImageUrl is string && data.coverImageUrl.size() <= 1000 &&
+             isSafeUrl(data.coverImageUrl) &&
              data.lastPlayedAt is timestamp && data.lastPlayedAt <= request.time &&
              data.lastPositionMs is int && data.lastPositionMs >= 0 && data.lastPositionMs <= 86400000;
     }
@@ -152,7 +171,29 @@ service cloud.firestore {
     function isValidPlayEvent(data) {
       return data.userId is string && data.userId == request.auth.uid &&
              isValidId(data.songId) &&
-             data.playedAt is timestamp && data.playedAt <= request.time;
+             data.playedAt is timestamp && data.playedAt <= request.time &&
+             (!('durationMs' in data) || (data.durationMs is int && data.durationMs >= 0 && data.durationMs <= 86400000)) &&
+             (!('dayKey' in data) || (data.dayKey is string && data.dayKey.size() <= 16)) &&
+             (!('songTitle' in data) || (data.songTitle is string && data.songTitle.size() <= 150)) &&
+             (!('artistName' in data) || (data.artistName is string && data.artistName.size() <= 120)) &&
+             (!('userDisplayName' in data) || (data.userDisplayName is string && data.userDisplayName.size() <= 100));
+    }
+
+    function isValidListeningStats(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.displayName is string && data.displayName.size() <= 100 &&
+             data.currentStreak is int && data.currentStreak >= 0 && data.currentStreak <= 10000 &&
+             data.longestStreak is int && data.longestStreak >= 0 && data.longestStreak <= 10000 &&
+             data.lastActiveDate is string && data.lastActiveDate.size() <= 16 &&
+             data.totalListenMs is int && data.totalListenMs >= 0 && data.totalListenMs <= 900000000000 &&
+             data.todayListenMs is int && data.todayListenMs >= 0 && data.todayListenMs <= 86400000 &&
+             data.todayDate is string && data.todayDate.size() <= 16 &&
+             data.totalSongsPlayed is int && data.totalSongsPlayed >= 0 && data.totalSongsPlayed <= 10000000 &&
+             data.activeDays is list && data.activeDays.size() <= 35 &&
+             (data.activeDays.size() == 0 || data.activeDays[0] is string) &&
+             data.unlockedBadges is list && data.unlockedBadges.size() <= 50 &&
+             (data.unlockedBadges.size() == 0 || data.unlockedBadges[0] is string) &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
     // --- COLLECTIONS ---
@@ -192,10 +233,10 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(userId);
     }
 
-    // Artists: Published catalog readable by signed-in users; writable only by admin
+    // Artists: Published catalog readable by signed-in users with bounded queries; writable only by admin
     match /artists/{artistId} {
       allow get: if isSignedIn() && isValidId(artistId) && (existing().isPublished == true || isAdmin());
-      allow list: if isSignedIn() && (resource.data.isPublished == true || isAdmin());
+      allow list: if isSignedIn() && ((resource.data.isPublished == true && isBoundedQuery()) || isAdmin());
 
       allow create: if isAdmin() &&
                        isValidId(artistId) &&
@@ -212,10 +253,10 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(artistId);
     }
 
-    // Albums: Published catalog readable by signed-in users; writable only by admin
+    // Albums: Published catalog readable by signed-in users with bounded queries; writable only by admin
     match /albums/{albumId} {
       allow get: if isSignedIn() && isValidId(albumId) && (existing().isPublished == true || isAdmin());
-      allow list: if isSignedIn() && (resource.data.isPublished == true || isAdmin());
+      allow list: if isSignedIn() && ((resource.data.isPublished == true && isBoundedQuery()) || isAdmin());
 
       allow create: if isAdmin() &&
                        isValidId(albumId) &&
@@ -232,10 +273,10 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(albumId);
     }
 
-    // Songs: Published catalog readable by signed-in users; admin-only writes
+    // Songs: Published catalog readable by signed-in users with bounded queries; admin-only writes
     match /songs/{songId} {
       allow get: if isSignedIn() && isValidId(songId) && (existing().isPublished == true || isAdmin());
-      allow list: if isSignedIn() && (resource.data.isPublished == true || isAdmin());
+      allow list: if isSignedIn() && ((resource.data.isPublished == true && isBoundedQuery()) || isAdmin());
 
       allow create: if isAdmin() &&
                        isValidId(songId) &&
@@ -273,10 +314,10 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(songId);
     }
 
-    // Featured Playlists: Admin-curated playlists
+    // Featured Playlists: Admin-curated playlists with bounded listener queries
     match /featuredPlaylists/{playlistId} {
       allow get: if isSignedIn() && isValidId(playlistId) && (existing().isPublished == true || isAdmin());
-      allow list: if isSignedIn() && (resource.data.isPublished == true || isAdmin());
+      allow list: if isSignedIn() && ((resource.data.isPublished == true && isBoundedQuery()) || isAdmin());
 
       allow create: if isAdmin() &&
                        isValidId(playlistId) &&
@@ -371,11 +412,35 @@ service cloud.firestore {
                        isValidId(eventId) &&
                        incoming().userId == request.auth.uid &&
                        incoming().keys().hasAll(['userId', 'songId', 'playedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'songId', 'playedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'songId', 'playedAt', 'durationMs', 'dayKey', 'songTitle', 'artistName', 'userDisplayName']) &&
                        isValidPlayEvent(incoming()) &&
                        exists(/databases/$(database)/documents/songs/$(incoming().songId));
 
       allow update, delete: if false;
+    }
+
+    // Listening Stats: Per-user daily streaks, watch time, and unlocked achievements
+    match /listeningStats/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isSignedIn() && (isAdmin() || resource.data.userId == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == userId &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'currentStreak', 'longestStreak', 'lastActiveDate', 'totalListenMs', 'todayListenMs', 'todayDate', 'totalSongsPlayed', 'activeDays', 'unlockedBadges', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'currentStreak', 'longestStreak', 'lastActiveDate', 'totalListenMs', 'todayListenMs', 'todayDate', 'totalSongsPlayed', 'activeDays', 'unlockedBadges', 'updatedAt']) &&
+                       isValidListeningStats(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       existing().userId == userId &&
+                       incoming().userId == existing().userId &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'currentStreak', 'longestStreak', 'lastActiveDate', 'totalListenMs', 'todayListenMs', 'todayDate', 'totalSongsPlayed', 'activeDays', 'unlockedBadges', 'updatedAt']) &&
+                       isValidListeningStats(incoming());
+
+      allow delete: if isAdmin() && isValidId(userId);
     }
   }
 }

@@ -95,6 +95,7 @@ class OfflineDownloadManager(
             )
 
             try {
+                var currentExistingBytes = existingBytes
                 val requestBuilder = Request.Builder().url(resolution.uri.toString())
                 if (resolution.requiresAuthHeader) {
                     val token = authRepository.getFreshIdToken()
@@ -102,20 +103,36 @@ class OfflineDownloadManager(
                         requestBuilder.header("Authorization", "Bearer $token")
                     }
                 }
-                if (existingBytes > 0L) {
-                    requestBuilder.header("Range", "bytes=$existingBytes-")
+                if (currentExistingBytes > 0L) {
+                    requestBuilder.header("Range", "bytes=$currentExistingBytes-")
                 }
 
-                client.newCall(requestBuilder.build()).execute().use { response ->
+                var activeResponse = client.newCall(requestBuilder.build()).execute()
+                // If partial file is corrupted, past EOF, or server rejected byte range (HTTP 416)
+                if (activeResponse.code == 416 && currentExistingBytes > 0L) {
+                    activeResponse.close()
+                    runCatching { targetFile.delete() }
+                    currentExistingBytes = 0L
+                    val freshBuilder = Request.Builder().url(resolution.uri.toString())
+                    if (resolution.requiresAuthHeader) {
+                        val token = authRepository.getFreshIdToken()
+                        if (!token.isNullOrBlank()) {
+                            freshBuilder.header("Authorization", "Bearer $token")
+                        }
+                    }
+                    activeResponse = client.newCall(freshBuilder.build()).execute()
+                }
+
+                activeResponse.use { response ->
                     if (!response.isSuccessful && response.code != 206) {
                         throw IllegalStateException("Server returned HTTP ${response.code}")
                     }
                     val body = response.body ?: throw IllegalStateException("Empty response body")
-                    val append = response.code == 206 && existingBytes > 0L
+                    val append = response.code == 206 && currentExistingBytes > 0L
                     val contentLen = body.contentLength()
-                    val totalBytes = if (append && contentLen > 0L) existingBytes + contentLen else contentLen
+                    val totalBytes = if (append && contentLen > 0L) currentExistingBytes + contentLen else contentLen
 
-                    var downloadedSoFar = if (append) existingBytes else 0L
+                    var downloadedSoFar = if (append) currentExistingBytes else 0L
                     var lastReportTime = 0L
 
                     body.byteStream().use { input ->
@@ -170,6 +187,11 @@ class OfflineDownloadManager(
                             lyrics = song.lyrics,
                             downloadedAtMs = System.currentTimeMillis()
                         )
+                    )
+                    ReleaseNotificationHelper.notifyDownloadCompleted(
+                        context = context,
+                        songTitle = song.title,
+                        artistName = song.artistName
                     )
                 }
             } catch (e: CancellationException) {

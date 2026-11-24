@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -15,23 +16,18 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Sort
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -39,22 +35,26 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.domain.model.Album
 import com.example.domain.model.Artist
 import com.example.domain.model.Song
 import com.example.domain.model.SongSortOption
 import com.example.domain.model.UiState
+import androidx.compose.ui.text.style.TextOverflow
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.LocalResponsiveWindowInfo
 import com.example.ui.components.MediaArtworkCard
+import com.example.ui.components.NeumorphicButton
+import com.example.ui.components.NeumorphicChip
+import com.example.ui.components.NeumorphicIconButton
 import com.example.ui.components.ShimmerCatalogPlaceholder
 import com.example.ui.components.SongRowItem
-import com.example.ui.theme.CharcoalSurface
-import com.example.ui.theme.GlassBorder
-import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
-import com.example.ui.theme.VioletPrimary
+import com.example.ui.components.neumorphicInset
+import com.example.ui.theme.LocalNeumorphicColors
 import com.example.ui.viewmodel.CatalogDashboardData
 
 @Composable
@@ -80,6 +80,9 @@ fun ExploreScreen(
     onSongMoreClick: (Song) -> Unit,
     onLoadMore: () -> Unit
 ) {
+    val neu = LocalNeumorphicColors.current
+    val responsive = LocalResponsiveWindowInfo.current
+    val horizPad = responsive.horizontalPadding
     var sortMenuExpanded by remember { mutableStateOf(false) }
 
     LazyColumn(
@@ -90,49 +93,63 @@ fun ExploreScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
-            Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
+            Column(modifier = Modifier.padding(horizontal = horizPad, vertical = 12.dp)) {
                 Text(
                     text = "Explore",
                     style = MaterialTheme.typography.headlineLarge,
-                    color = TextPrimary
+                    color = neu.textPrimary
                 )
                 Spacer(modifier = Modifier.height(12.dp))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = onSearchQueryChange,
-                        placeholder = { Text("Search songs, albums, artists, genres…") },
-                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = "Search") },
-                        trailingIcon = {
-                            if (searchQuery.isNotEmpty()) {
-                                IconButton(onClick = { onSearchQueryChange("") }) {
-                                    Icon(Icons.Filled.Clear, contentDescription = "Clear search")
-                                }
-                            }
-                        },
-                        singleLine = true,
-                        shape = RoundedCornerShape(16.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = CharcoalSurface,
-                            unfocusedContainerColor = CharcoalSurface,
-                            focusedBorderColor = VioletPrimary,
-                            unfocusedBorderColor = GlassBorder
-                        ),
+                    Box(
                         modifier = Modifier
                             .weight(1f)
-                            .testTag("explore_search_input")
-                    )
-                    Column {
-                        IconButton(
-                            onClick = { sortMenuExpanded = true },
+                            .neumorphicInset(cornerRadius = 18.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = onSearchQueryChange,
+                            placeholder = {
+                                Text(
+                                    text = "Search songs, albums, artists, genres…",
+                                    color = neu.textMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = "Search", tint = neu.textSecondary) },
+                            trailingIcon = {
+                                if (searchQuery.isNotEmpty()) {
+                                    IconButton(onClick = { onSearchQueryChange("") }) {
+                                        Icon(Icons.Filled.Clear, contentDescription = "Clear search", tint = neu.textSecondary)
+                                    }
+                                }
+                            },
+                            singleLine = true,
+                            shape = RoundedCornerShape(18.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = Color.Transparent,
+                                unfocusedContainerColor = Color.Transparent,
+                                focusedBorderColor = neu.accent,
+                                unfocusedBorderColor = Color.Transparent,
+                                focusedTextColor = neu.textPrimary,
+                                unfocusedTextColor = neu.textPrimary
+                            ),
                             modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("explore_sort_button")
+                                .fillMaxWidth()
+                                .testTag("explore_search_input")
+                        )
+                    }
+                    Column {
+                        NeumorphicIconButton(
+                            onClick = { sortMenuExpanded = true },
+                            size = 48.dp,
+                            modifier = Modifier.testTag("explore_sort_button")
                         ) {
-                            Icon(Icons.Filled.Sort, contentDescription = "Sort tracks", tint = VioletPrimary)
+                            Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = "Sort tracks", tint = neu.accent)
                         }
                         DropdownMenu(
                             expanded = sortMenuExpanded,
@@ -143,7 +160,7 @@ fun ExploreScreen(
                                     text = {
                                         Text(
                                             text = option.label,
-                                            color = if (option == sortOption) VioletPrimary else TextPrimary
+                                            color = if (option == sortOption) neu.accent else neu.textPrimary
                                         )
                                     },
                                     onClick = {
@@ -176,30 +193,22 @@ fun ExploreScreen(
                 if (data.genres.isNotEmpty()) {
                     item {
                         LazyRow(
-                            contentPadding = PaddingValues(horizontal = 20.dp),
+                            contentPadding = PaddingValues(horizontal = horizPad),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             item {
-                                FilterChip(
+                                NeumorphicChip(
+                                    label = "All Genres",
                                     selected = selectedGenre == null,
                                     onClick = { onGenreSelect(null) },
-                                    label = { Text("All Genres") },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = VioletPrimary.copy(alpha = 0.25f),
-                                        selectedLabelColor = VioletPrimary
-                                    ),
                                     modifier = Modifier.testTag("genre_chip_all")
                                 )
                             }
                             items(data.genres) { genre ->
-                                FilterChip(
+                                NeumorphicChip(
+                                    label = genre,
                                     selected = selectedGenre == genre,
                                     onClick = { onGenreSelect(if (selectedGenre == genre) null else genre) },
-                                    label = { Text(genre) },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = VioletPrimary.copy(alpha = 0.25f),
-                                        selectedLabelColor = VioletPrimary
-                                    ),
                                     modifier = Modifier.testTag("genre_chip_$genre")
                                 )
                             }
@@ -212,7 +221,7 @@ fun ExploreScreen(
                         SectionHeader("Artists", "Original composers")
                         Spacer(modifier = Modifier.height(10.dp))
                         LazyRow(
-                            contentPadding = PaddingValues(horizontal = 20.dp),
+                            contentPadding = PaddingValues(horizontal = horizPad),
                             horizontalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
                             items(data.artists, key = { it.id }) { artist ->
@@ -233,7 +242,7 @@ fun ExploreScreen(
                         SectionHeader("Albums")
                         Spacer(modifier = Modifier.height(10.dp))
                         LazyRow(
-                            contentPadding = PaddingValues(horizontal = 20.dp),
+                            contentPadding = PaddingValues(horizontal = horizPad),
                             horizontalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
                             items(data.albums, key = { it.id }) { album ->
@@ -274,25 +283,25 @@ fun ExploreScreen(
                             onPlayClick = { onPlaySong(song, filteredSongs) },
                             onFavouriteClick = { onToggleFavourite(song.id) },
                             onMoreClick = { onSongMoreClick(song) },
-                            modifier = Modifier.padding(horizontal = 20.dp)
+                            modifier = Modifier.padding(horizontal = horizPad)
                         )
                     }
 
                     if (hasMorePages && searchQuery.isBlank()) {
                         item {
-                            OutlinedButton(
+                            NeumorphicButton(
                                 onClick = onLoadMore,
                                 enabled = !isLoadingMore,
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = VioletPrimary),
+                                isAccent = false,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 20.dp)
+                                    .padding(horizontal = horizPad)
                                     .testTag("explore_load_more")
                             ) {
                                 if (isLoadingMore) {
-                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = neu.accent)
                                 } else {
-                                    Text("Load More Compositions")
+                                    Text("Load More Compositions", fontWeight = FontWeight.SemiBold, color = neu.accent)
                                 }
                             }
                         }

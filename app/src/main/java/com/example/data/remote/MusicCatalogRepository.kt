@@ -5,8 +5,11 @@ import com.example.R
 import com.example.domain.model.Album
 import com.example.domain.model.Artist
 import com.example.domain.model.FeaturedPlaylist
+import com.example.domain.model.PlayEvent
 import com.example.domain.model.Song
 import com.example.domain.model.SongSource
+import com.example.domain.model.UserListeningStats
+import com.example.domain.model.UserProfile
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
@@ -91,6 +94,7 @@ class MusicCatalogRepository(
         val path = "albums"
         return db.collection(path)
             .whereEqualTo("isPublished", true)
+            .limit(100L)
             .snapshots()
             .map { snapshot ->
                 snapshot.toObjects(
@@ -108,6 +112,7 @@ class MusicCatalogRepository(
         val path = "artists"
         return db.collection(path)
             .whereEqualTo("isPublished", true)
+            .limit(100L)
             .snapshots()
             .map { snapshot ->
                 snapshot.toObjects(
@@ -125,6 +130,7 @@ class MusicCatalogRepository(
         val path = "featuredPlaylists"
         return db.collection(path)
             .whereEqualTo("isPublished", true)
+            .limit(100L)
             .snapshots()
             .map { snapshot ->
                 snapshot.toObjects(
@@ -216,6 +222,55 @@ class MusicCatalogRepository(
         }
     }
 
+    fun observeRecentPlayEventsAdmin(limitCount: Long = 500L): Flow<List<PlayEvent>> {
+        val path = "playEvents"
+        return db.collection(path)
+            .limit(limitCount)
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObjects(
+                    PlayEvent::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ).sortedByDescending { it.playedAt?.seconds ?: 0L }
+            }
+            .catch { error ->
+                logFlowFirestoreError(error, OperationType.LIST, path)
+                throw error
+            }
+    }
+
+    fun observeAllListeningStatsAdmin(): Flow<List<UserListeningStats>> {
+        val path = "listeningStats"
+        return db.collection(path)
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObjects(
+                    UserListeningStats::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )
+            }
+            .catch { error ->
+                logFlowFirestoreError(error, OperationType.LIST, path)
+                throw error
+            }
+    }
+
+    fun observeAllUsersAdmin(): Flow<List<UserProfile>> {
+        val path = "users"
+        return db.collection(path)
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObjects(
+                    UserProfile::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )
+            }
+            .catch { error ->
+                logFlowFirestoreError(error, OperationType.LIST, path)
+                throw error
+            }
+    }
+
     suspend fun getSongSourceAdmin(songId: String): SongSource? {
         val docRef = db.collection("songSources").document(songId)
         return try {
@@ -264,8 +319,6 @@ class MusicCatalogRepository(
             put("playsMonth", song.playsMonth)
             if (isCreate) {
                 put("createdAt", FieldValue.serverTimestamp())
-            } else {
-                put("createdAt", song.createdAt ?: FieldValue.serverTimestamp())
             }
             put("updatedAt", FieldValue.serverTimestamp())
         }
@@ -282,7 +335,11 @@ class MusicCatalogRepository(
 
         try {
             val batch = db.batch()
-            batch.set(songRef, songPayload)
+            if (isCreate) {
+                batch.set(songRef, songPayload)
+            } else {
+                batch.update(songRef, songPayload)
+            }
             batch.set(sourceRef, sourcePayload)
             batch.commit().await()
             return songId
@@ -334,17 +391,29 @@ class MusicCatalogRepository(
         requireUserId()
         val isCreate = artist.id.isBlank()
         val docRef = if (isCreate) db.collection("artists").document() else db.collection("artists").document(artist.id)
-        val payload = mapOf(
-            "name" to artist.name.trim(),
-            "biography" to artist.biography.trim(),
-            "photoUrl" to artist.photoUrl.trim(),
-            "genre" to artist.genre.trim(),
-            "isPublished" to artist.isPublished,
-            "createdAt" to (if (isCreate) FieldValue.serverTimestamp() else artist.createdAt ?: FieldValue.serverTimestamp()),
-            "updatedAt" to FieldValue.serverTimestamp()
-        )
         return try {
-            docRef.set(payload).await()
+            if (isCreate) {
+                val payload = mapOf(
+                    "name" to artist.name.trim(),
+                    "biography" to artist.biography.trim(),
+                    "photoUrl" to artist.photoUrl.trim(),
+                    "genre" to artist.genre.trim(),
+                    "isPublished" to artist.isPublished,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                docRef.set(payload).await()
+            } else {
+                val updatePayload = mapOf(
+                    "name" to artist.name.trim(),
+                    "biography" to artist.biography.trim(),
+                    "photoUrl" to artist.photoUrl.trim(),
+                    "genre" to artist.genre.trim(),
+                    "isPublished" to artist.isPublished,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                docRef.update(updatePayload).await()
+            }
             docRef.id
         } catch (e: CancellationException) {
             throw e
@@ -371,19 +440,33 @@ class MusicCatalogRepository(
         requireUserId()
         val isCreate = album.id.isBlank()
         val docRef = if (isCreate) db.collection("albums").document() else db.collection("albums").document(album.id)
-        val payload = mapOf(
-            "title" to album.title.trim(),
-            "artistId" to album.artistId,
-            "artistName" to album.artistName.trim(),
-            "coverImageUrl" to album.coverImageUrl.trim(),
-            "releaseDate" to album.releaseDate.trim(),
-            "genre" to album.genre.trim(),
-            "isPublished" to album.isPublished,
-            "createdAt" to (if (isCreate) FieldValue.serverTimestamp() else album.createdAt ?: FieldValue.serverTimestamp()),
-            "updatedAt" to FieldValue.serverTimestamp()
-        )
         return try {
-            docRef.set(payload).await()
+            if (isCreate) {
+                val payload = mapOf(
+                    "title" to album.title.trim(),
+                    "artistId" to album.artistId,
+                    "artistName" to album.artistName.trim(),
+                    "coverImageUrl" to album.coverImageUrl.trim(),
+                    "releaseDate" to album.releaseDate.trim(),
+                    "genre" to album.genre.trim(),
+                    "isPublished" to album.isPublished,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                docRef.set(payload).await()
+            } else {
+                val updatePayload = mapOf(
+                    "title" to album.title.trim(),
+                    "artistId" to album.artistId,
+                    "artistName" to album.artistName.trim(),
+                    "coverImageUrl" to album.coverImageUrl.trim(),
+                    "releaseDate" to album.releaseDate.trim(),
+                    "genre" to album.genre.trim(),
+                    "isPublished" to album.isPublished,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                docRef.update(updatePayload).await()
+            }
             docRef.id
         } catch (e: CancellationException) {
             throw e
@@ -414,17 +497,29 @@ class MusicCatalogRepository(
         } else {
             db.collection("featuredPlaylists").document(playlist.id)
         }
-        val payload = mapOf(
-            "name" to playlist.name.trim(),
-            "description" to playlist.description.trim(),
-            "coverImageUrl" to playlist.coverImageUrl.trim(),
-            "songIds" to playlist.songIds,
-            "isPublished" to playlist.isPublished,
-            "createdAt" to (if (isCreate) FieldValue.serverTimestamp() else playlist.createdAt ?: FieldValue.serverTimestamp()),
-            "updatedAt" to FieldValue.serverTimestamp()
-        )
         return try {
-            docRef.set(payload).await()
+            if (isCreate) {
+                val payload = mapOf(
+                    "name" to playlist.name.trim(),
+                    "description" to playlist.description.trim(),
+                    "coverImageUrl" to playlist.coverImageUrl.trim(),
+                    "songIds" to playlist.songIds,
+                    "isPublished" to playlist.isPublished,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                docRef.set(payload).await()
+            } else {
+                val updatePayload = mapOf(
+                    "name" to playlist.name.trim(),
+                    "description" to playlist.description.trim(),
+                    "coverImageUrl" to playlist.coverImageUrl.trim(),
+                    "songIds" to playlist.songIds,
+                    "isPublished" to playlist.isPublished,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                docRef.update(updatePayload).await()
+            }
             docRef.id
         } catch (e: CancellationException) {
             throw e

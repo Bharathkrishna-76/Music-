@@ -1,7 +1,5 @@
 package com.example.ui.screens
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -27,13 +25,10 @@ import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -55,17 +50,15 @@ import com.example.domain.model.PlayHistoryEntry
 import com.example.domain.model.Song
 import com.example.domain.model.UiState
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.LocalResponsiveWindowInfo
+import com.example.ui.components.NeumorphicCard
+import com.example.ui.components.NeumorphicChip
 import com.example.ui.components.ResonanceArtwork
 import com.example.ui.components.SongRowItem
 import com.example.ui.components.formatDurationMs
-import com.example.ui.theme.CharcoalSurface
-import com.example.ui.theme.CyanAccent
 import com.example.ui.theme.EmeraldSuccess
-import com.example.ui.theme.GlassBorder
+import com.example.ui.theme.LocalNeumorphicColors
 import com.example.ui.theme.RoseFavourite
-import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
-import com.example.ui.theme.VioletPrimary
 import com.example.ui.viewmodel.CatalogDashboardData
 import java.util.Locale
 
@@ -100,6 +93,9 @@ fun LibraryScreen(
     onDeleteDownload: (String) -> Unit,
     onClearAllDownloads: () -> Unit
 ) {
+    val neu = LocalNeumorphicColors.current
+    val responsive = LocalResponsiveWindowInfo.current
+    val horizPad = responsive.horizontalPadding
     var activeSection by rememberSaveable { mutableStateOf(LibrarySection.ALL_SONGS) }
     var selectedGenre by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -118,46 +114,40 @@ fun LibraryScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
+            Column(modifier = Modifier.padding(horizontal = horizPad, vertical = 12.dp)) {
                 Text(
                     text = "Your Library",
                     style = MaterialTheme.typography.headlineLarge,
-                    color = TextPrimary
+                    color = neu.textPrimary
                 )
                 Text(
                     text = "${allSongs.size} compositions • ${downloadedIds.size} offline",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = TextSecondary
+                    color = neu.textSecondary
                 )
             }
         }
 
         item {
             LazyRow(
-                contentPadding = PaddingValues(horizontal = 20.dp),
+                contentPadding = PaddingValues(horizontal = horizPad),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(LibrarySection.entries) { section ->
-                    FilterChip(
+                    val icon = when (section) {
+                        LibrarySection.ALL_SONGS -> Icons.Filled.MusicNote
+                        LibrarySection.ALBUMS -> Icons.Filled.Album
+                        LibrarySection.ARTISTS -> Icons.Filled.Person
+                        LibrarySection.GENRES -> Icons.Filled.MusicNote
+                        LibrarySection.FAVOURITES -> Icons.Filled.Favorite
+                        LibrarySection.RECENT -> Icons.Filled.History
+                        LibrarySection.DOWNLOADS -> Icons.Filled.Download
+                    }
+                    NeumorphicChip(
+                        label = section.label,
                         selected = activeSection == section,
                         onClick = { activeSection = section },
-                        label = { Text(section.label) },
-                        leadingIcon = {
-                            val icon = when (section) {
-                                LibrarySection.ALL_SONGS -> Icons.Filled.MusicNote
-                                LibrarySection.ALBUMS -> Icons.Filled.Album
-                                LibrarySection.ARTISTS -> Icons.Filled.Person
-                                LibrarySection.GENRES -> Icons.Filled.MusicNote
-                                LibrarySection.FAVOURITES -> Icons.Filled.Favorite
-                                LibrarySection.RECENT -> Icons.Filled.History
-                                LibrarySection.DOWNLOADS -> Icons.Filled.Download
-                            }
-                            Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
-                        },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = VioletPrimary.copy(alpha = 0.25f),
-                            selectedLabelColor = VioletPrimary
-                        ),
+                        leadingIcon = { Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp)) },
                         modifier = Modifier.testTag("library_tab_${section.name.lowercase()}")
                     )
                 }
@@ -200,15 +190,13 @@ fun LibraryScreen(
                     }
                 } else {
                     items(albums, key = { it.id }) { album ->
-                        Surface(
+                        NeumorphicCard(
+                            onClick = { onAlbumClick(album) },
+                            cornerRadius = 18.dp,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 20.dp)
-                                .clickable { onAlbumClick(album) }
-                                .testTag("library_album_${album.id}"),
-                            shape = RoundedCornerShape(16.dp),
-                            color = CharcoalSurface,
-                            border = BorderStroke(1.dp, GlassBorder)
+                                .testTag("library_album_${album.id}")
                         ) {
                             Row(
                                 modifier = Modifier.padding(12.dp),
@@ -221,9 +209,9 @@ fun LibraryScreen(
                                 )
                                 Spacer(modifier = Modifier.width(14.dp))
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(album.title, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                                    Text("${album.artistName} • ${album.releaseDate}", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
-                                    Text(album.genre, style = MaterialTheme.typography.labelSmall, color = CyanAccent)
+                                    Text(album.title, style = MaterialTheme.typography.titleMedium, color = neu.textPrimary)
+                                    Text("${album.artistName} • ${album.releaseDate}", style = MaterialTheme.typography.bodyMedium, color = neu.textSecondary)
+                                    Text(album.genre, style = MaterialTheme.typography.labelSmall, color = neu.accentCyan)
                                 }
                             }
                         }
@@ -241,15 +229,13 @@ fun LibraryScreen(
                     }
                 } else {
                     items(artists, key = { it.id }) { artist ->
-                        Surface(
+                        NeumorphicCard(
+                            onClick = { onArtistClick(artist) },
+                            cornerRadius = 18.dp,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 20.dp)
-                                .clickable { onArtistClick(artist) }
-                                .testTag("library_artist_${artist.id}"),
-                            shape = RoundedCornerShape(16.dp),
-                            color = CharcoalSurface,
-                            border = BorderStroke(1.dp, GlassBorder)
+                                .testTag("library_artist_${artist.id}")
                         ) {
                             Row(
                                 modifier = Modifier.padding(12.dp),
@@ -263,13 +249,13 @@ fun LibraryScreen(
                                 )
                                 Spacer(modifier = Modifier.width(14.dp))
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(artist.name, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                                    Text(artist.genre, style = MaterialTheme.typography.bodyMedium, color = VioletPrimary)
+                                    Text(artist.name, style = MaterialTheme.typography.titleMedium, color = neu.textPrimary)
+                                    Text(artist.genre, style = MaterialTheme.typography.bodyMedium, color = neu.accent)
                                     if (artist.biography.isNotBlank()) {
                                         Text(
                                             text = artist.biography,
                                             style = MaterialTheme.typography.bodyMedium,
-                                            color = TextSecondary,
+                                            color = neu.textSecondary,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -297,10 +283,10 @@ fun LibraryScreen(
                         ) {
                             items(genres) { genre ->
                                 val active = selectedGenre == genre
-                                FilterChip(
+                                NeumorphicChip(
+                                    label = genre,
                                     selected = active,
-                                    onClick = { selectedGenre = if (active) null else genre },
-                                    label = { Text(genre) }
+                                    onClick = { selectedGenre = if (active) null else genre }
                                 )
                             }
                         }
@@ -366,7 +352,7 @@ fun LibraryScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("${playHistory.size} played tracks", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                            Text("${playHistory.size} played tracks", style = MaterialTheme.typography.bodyMedium, color = neu.textSecondary)
                             TextButton(
                                 onClick = onClearHistory,
                                 modifier = Modifier.testTag("clear_history_button")
@@ -377,16 +363,14 @@ fun LibraryScreen(
                     }
                     items(playHistory, key = { it.id.ifBlank { it.songId } }) { entry ->
                         val song = allSongs.firstOrNull { it.id == entry.songId }
-                        Surface(
+                        NeumorphicCard(
+                            onClick = if (song != null) {
+                                { onPlaySong(song, allSongs, entry.lastPositionMs) }
+                            } else null,
+                            cornerRadius = 18.dp,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 20.dp)
-                                .clickable(enabled = song != null) {
-                                    song?.let { onPlaySong(it, allSongs, entry.lastPositionMs) }
-                                },
-                            shape = RoundedCornerShape(16.dp),
-                            color = CharcoalSurface,
-                            border = BorderStroke(1.dp, GlassBorder)
                         ) {
                             Row(
                                 modifier = Modifier.padding(12.dp),
@@ -399,14 +383,14 @@ fun LibraryScreen(
                                 )
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(entry.songTitle, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                                    Text(entry.songTitle, style = MaterialTheme.typography.titleMedium, color = neu.textPrimary)
                                     Text(
                                         text = "${entry.artistName} • Resumed at ${formatDurationMs(entry.lastPositionMs)}",
                                         style = MaterialTheme.typography.bodyMedium,
-                                        color = TextSecondary
+                                        color = neu.textSecondary
                                     )
                                 }
-                                Icon(Icons.Filled.PlayArrow, contentDescription = "Resume", tint = VioletPrimary)
+                                Icon(Icons.Filled.PlayArrow, contentDescription = "Resume", tint = neu.accent)
                             }
                         }
                     }
@@ -425,8 +409,8 @@ fun LibraryScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column {
-                            Text("Offline Storage", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                            Text("${downloads.size} items • $totalMb used", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                            Text("Offline Storage", style = MaterialTheme.typography.titleMedium, color = neu.textPrimary)
+                            Text("${downloads.size} items • $totalMb used", style = MaterialTheme.typography.bodyMedium, color = neu.textSecondary)
                         }
                         if (downloads.isNotEmpty()) {
                             TextButton(
@@ -464,17 +448,15 @@ fun LibraryScreen(
                             isPublished = true
                         )
 
-                        Surface(
+                        NeumorphicCard(
+                            onClick = if (status == DownloadStatus.COMPLETED) {
+                                { onPlaySong(matchedSong, listOf(matchedSong), 0L) }
+                            } else null,
+                            cornerRadius = 18.dp,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 20.dp)
-                                .clickable(enabled = status == DownloadStatus.COMPLETED) {
-                                    onPlaySong(matchedSong, listOf(matchedSong), 0L)
-                                }
-                                .testTag("download_row_${dl.songId}"),
-                            shape = RoundedCornerShape(16.dp),
-                            color = CharcoalSurface,
-                            border = BorderStroke(1.dp, GlassBorder)
+                                .testTag("download_row_${dl.songId}")
                         ) {
                             Column(modifier = Modifier.padding(12.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -485,11 +467,11 @@ fun LibraryScreen(
                                     )
                                     Spacer(modifier = Modifier.width(12.dp))
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text(dl.title, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                                        Text(dl.title, style = MaterialTheme.typography.titleMedium, color = neu.textPrimary)
                                         Text(
                                             text = "${dl.artistName} • ${status.raw} (${dl.audioQuality})",
                                             style = MaterialTheme.typography.bodyMedium,
-                                            color = if (status == DownloadStatus.COMPLETED) EmeraldSuccess else TextSecondary
+                                            color = if (status == DownloadStatus.COMPLETED) EmeraldSuccess else neu.textSecondary
                                         )
                                     }
                                     if (status == DownloadStatus.DOWNLOADING) {
@@ -497,14 +479,14 @@ fun LibraryScreen(
                                             onClick = { onPauseDownload(dl.songId) },
                                             modifier = Modifier.minimumInteractiveComponentSize()
                                         ) {
-                                            Icon(Icons.Filled.Pause, contentDescription = "Pause download", tint = VioletPrimary)
+                                            Icon(Icons.Filled.Pause, contentDescription = "Pause download", tint = neu.accent)
                                         }
                                     } else if (status == DownloadStatus.PAUSED || status == DownloadStatus.FAILED) {
                                         IconButton(
                                             onClick = { onResumeDownload(matchedSong) },
                                             modifier = Modifier.minimumInteractiveComponentSize()
                                         ) {
-                                            Icon(Icons.Filled.PlayArrow, contentDescription = "Resume download", tint = VioletPrimary)
+                                            Icon(Icons.Filled.PlayArrow, contentDescription = "Resume download", tint = neu.accent)
                                         }
                                     }
                                     IconButton(
@@ -519,7 +501,7 @@ fun LibraryScreen(
                                     LinearProgressIndicator(
                                         progress = { progress },
                                         modifier = Modifier.fillMaxWidth(),
-                                        color = VioletPrimary
+                                        color = neu.accent
                                     )
                                 }
                             }

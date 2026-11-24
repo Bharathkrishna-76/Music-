@@ -5,10 +5,13 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -26,16 +29,16 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.automirrored.outlined.QueueMusic
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.outlined.QueueMusic
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -54,6 +57,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -67,7 +71,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -84,8 +87,19 @@ import com.example.domain.model.UiState
 import com.example.domain.playback.DriveAwarePlaybackStreamProvider
 import com.example.service.OfflineDownloadManager
 import com.example.service.PlaybackController
+import com.example.ui.components.AchievementCelebrationDialog
+import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.LocalResponsiveWindowInfo
 import com.example.ui.components.MiniPlayerBar
+import com.example.ui.components.StreakAndAchievementsSheet
 import com.example.ui.components.SynchronizedLyricsOverlay
+import com.example.ui.components.rememberCurrentResponsiveWindowInfo
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.style.TextOverflow
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -101,16 +115,15 @@ import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.PlaylistDetailScreen
 import com.example.ui.screens.PlaylistsScreen
+import com.example.security.AppIntegrityGuard
+import com.example.security.IntegrityBlockedScreen
+import com.example.security.IntegrityResult
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.TrackOptionsBottomSheet
-import com.example.ui.theme.CharcoalDeep
-import com.example.ui.theme.CharcoalElevated
-import com.example.ui.theme.ObsidianBlack
+import com.example.ui.theme.LocalIsDarkTheme
+import com.example.ui.theme.LocalNeumorphicColors
 import com.example.ui.theme.ResonanceGradients
 import com.example.ui.theme.ResonanceTheme
-import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
-import com.example.ui.theme.VioletPrimary
 import com.example.ui.viewmodel.AdminViewModel
 import com.example.ui.viewmodel.AuthViewModel
 import com.example.ui.viewmodel.CatalogViewModel
@@ -120,6 +133,7 @@ import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.launch
 
 private object Routes {
+    const val MAIN_TABS = "main_tabs"
     const val HOME = "home"
     const val EXPLORE = "explore"
     const val LIBRARY = "library"
@@ -146,13 +160,22 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(ObsidianBlack.toArgb()),
-            navigationBarStyle = SystemBarStyle.dark(CharcoalDeep.toArgb())
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
         pendingDeepLinkSongId = extractDeepLinkSongId(intent)
 
         setContent {
             val context = LocalContext.current
+            val integrityResult = remember(context) { AppIntegrityGuard.verify(context) }
+
+            if (integrityResult is IntegrityResult.Blocked) {
+                ResonanceTheme(themeMode = "DARK") {
+                    IntegrityBlockedScreen(reason = integrityResult.reason)
+                }
+                return@setContent
+            }
+
             val db = remember(context) {
                 FirebaseFirestore.getInstance(
                     context.applicationContext.getString(R.string.firestore_database_id)
@@ -173,49 +196,69 @@ class MainActivity : ComponentActivity() {
             val appSettings by authViewModel.appSettings.collectAsStateWithLifecycle()
 
             ResonanceTheme(themeMode = appSettings.themeMode) {
+                val isDark = LocalIsDarkTheme.current
+                LaunchedEffect(isDark) {
+                    val transparent = Color.Transparent.toArgb()
+                    enableEdgeToEdge(
+                        statusBarStyle = if (isDark) {
+                            SystemBarStyle.dark(transparent)
+                        } else {
+                            SystemBarStyle.light(transparent, transparent)
+                        },
+                        navigationBarStyle = if (isDark) {
+                            SystemBarStyle.dark(transparent)
+                        } else {
+                            SystemBarStyle.light(transparent, transparent)
+                        }
+                    )
+                }
+
                 LaunchedEffect(Unit) {
                     authViewModel.finishSplashAndAttemptAutoSignIn(context)
                 }
 
-                AnimatedContent(
-                    targetState = Triple(
-                        authUiState.isSplashVisible,
-                        appSettings.onboardingCompleted,
-                        appSettings.skipAuthRequested to currentUser?.uid
-                    ),
-                    transitionSpec = { fadeIn() togetherWith fadeOut() },
-                    label = "root_gate"
-                ) { (showSplash, onboardingCompleted, authInfo) ->
-                    val (skipAuthRequested, uid) = authInfo
-                    when {
-                        showSplash -> AnimatedSplashScreen()
-                        !onboardingCompleted -> OnboardingScreen(
-                            onFinished = { authViewModel.completeOnboarding() }
-                        )
-                        uid == null && !skipAuthRequested -> GoogleSignInScreen(
-                            isSigningIn = authUiState.isSigningIn,
-                            authError = authUiState.authError,
-                            onSignInClick = { activity -> authViewModel.signInWithGoogle(activity) },
-                            onSkip = { authViewModel.skipAuth() },
-                            onDismissError = { authViewModel.clearAuthError() }
-                        )
-                        else -> {
-                            val activeUid = uid ?: "guest_local_visitor"
-                            key(activeUid) {
-                                ResonanceAuthenticatedShell(
-                                    uid = activeUid,
-                                    firebaseUser = currentUser,
-                                    userProfile = userProfile,
-                                    isTrustedAdmin = authUiState.isTrustedAdmin,
-                                    appSettings = appSettings,
-                                    db = db,
-                                    authRepository = authRepository,
-                                    prefs = prefs,
-                                    deepLinkSongId = pendingDeepLinkSongId,
-                                    onDeepLinkConsumed = { pendingDeepLinkSongId = null },
-                                    onSignInClick = { activity -> authViewModel.signInWithGoogle(activity) },
-                                    onSignOut = { authViewModel.signOut(context) }
-                                )
+                val rootResponsiveInfo = rememberCurrentResponsiveWindowInfo()
+                CompositionLocalProvider(LocalResponsiveWindowInfo provides rootResponsiveInfo) {
+                    AnimatedContent(
+                        targetState = Triple(
+                            authUiState.isSplashVisible,
+                            appSettings.onboardingCompleted,
+                            appSettings.skipAuthRequested to currentUser?.uid
+                        ),
+                        transitionSpec = { fadeIn() togetherWith fadeOut() },
+                        label = "root_gate"
+                    ) { (showSplash, onboardingCompleted, authInfo) ->
+                        val (skipAuthRequested, uid) = authInfo
+                        when {
+                            showSplash -> AnimatedSplashScreen()
+                            !onboardingCompleted -> OnboardingScreen(
+                                onFinished = { authViewModel.completeOnboarding() }
+                            )
+                            uid == null && !skipAuthRequested -> GoogleSignInScreen(
+                                isSigningIn = authUiState.isSigningIn,
+                                authError = authUiState.authError,
+                                onSignInClick = { activity -> authViewModel.signInWithGoogle(activity) },
+                                onSkip = { authViewModel.skipAuth() },
+                                onDismissError = { authViewModel.clearAuthError() }
+                            )
+                            else -> {
+                                val activeUid = uid ?: "guest_local_visitor"
+                                key(activeUid) {
+                                    ResonanceAuthenticatedShell(
+                                        uid = activeUid,
+                                        firebaseUser = currentUser,
+                                        userProfile = userProfile,
+                                        isTrustedAdmin = authUiState.isTrustedAdmin,
+                                        appSettings = appSettings,
+                                        db = db,
+                                        authRepository = authRepository,
+                                        prefs = prefs,
+                                        deepLinkSongId = pendingDeepLinkSongId,
+                                        onDeepLinkConsumed = { pendingDeepLinkSongId = null },
+                                        onSignInClick = { activity -> authViewModel.signInWithGoogle(activity) },
+                                        onSignOut = { authViewModel.signOut(context) }
+                                    )
+                                }
                             }
                         }
                     }
@@ -270,24 +313,6 @@ private fun ResonanceAuthenticatedShell(
             authRepository = authRepository
         )
     }
-    val playbackController = remember(context, streamProvider, libraryRepository) {
-        PlaybackController(
-            context = context.applicationContext,
-            streamProvider = streamProvider,
-            onPlayStarted = { song ->
-                scope.launch {
-                    libraryRepository.recordPlayHistory(song, 0L)
-                    libraryRepository.recordPlayEvent(song.id)
-                }
-            },
-            onPositionCheckpoint = { song, posMs ->
-                scope.launch {
-                    libraryRepository.recordPlayHistory(song, posMs)
-                }
-            }
-        )
-    }
-
     val catalogViewModel: CatalogViewModel = viewModel(
         key = "catalog_$uid",
         factory = viewModelFactory {
@@ -305,6 +330,65 @@ private fun ResonanceAuthenticatedShell(
         }
     )
 
+    val latestDisplayName by rememberUpdatedState(
+        userProfile?.displayName?.takeIf { it.isNotBlank() }
+            ?: firebaseUser?.displayName?.takeIf { it.isNotBlank() }
+            ?: "Listener"
+    )
+
+    val playbackController = remember(context, streamProvider, libraryRepository, catalogViewModel) {
+        var watchCheckpointTicks = 0
+        PlaybackController(
+            context = context.applicationContext,
+            streamProvider = streamProvider,
+            onPlayStarted = { song ->
+                watchCheckpointTicks = 0
+                val listenerName = latestDisplayName
+                catalogViewModel.recordListeningActivity(
+                    addedListenMs = 0L,
+                    isNewSongPlay = !song.id.startsWith("preview_") && song.id.isNotBlank(),
+                    displayName = listenerName
+                )
+                if (!song.id.startsWith("preview_") && song.id.isNotBlank()) {
+                    scope.launch {
+                        libraryRepository.recordPlayHistory(song, 0L)
+                        libraryRepository.recordPlayEvent(
+                            songId = song.id,
+                            durationMs = 0L,
+                            songTitle = song.title,
+                            artistName = song.artistName,
+                            userDisplayName = listenerName
+                        )
+                    }
+                }
+            },
+            onPositionCheckpoint = { song, posMs ->
+                val listenerName = latestDisplayName
+                catalogViewModel.recordListeningActivity(
+                    addedListenMs = 10_000L,
+                    isNewSongPlay = false,
+                    displayName = listenerName
+                )
+                if (!song.id.startsWith("preview_") && song.id.isNotBlank()) {
+                    watchCheckpointTicks += 1
+                    val shouldLogWatchPing = watchCheckpointTicks % 3 == 0
+                    scope.launch {
+                        libraryRepository.recordPlayHistory(song, posMs)
+                        if (shouldLogWatchPing) {
+                            libraryRepository.recordPlayEvent(
+                                songId = song.id,
+                                durationMs = 30_000L,
+                                songTitle = song.title,
+                                artistName = song.artistName,
+                                userDisplayName = listenerName
+                            )
+                        }
+                    }
+                }
+            }
+        )
+    }
+
     val playerViewModel: PlayerViewModel = viewModel(
         key = "player_$uid",
         factory = viewModelFactory {
@@ -318,6 +402,8 @@ private fun ResonanceAuthenticatedShell(
     val userPlaylists by catalogViewModel.userPlaylists.collectAsStateWithLifecycle()
     val playHistory by catalogViewModel.playHistory.collectAsStateWithLifecycle()
     val downloads by catalogViewModel.downloads.collectAsStateWithLifecycle()
+    val listeningStats by catalogViewModel.listeningStats.collectAsStateWithLifecycle()
+    val achievementCelebration by catalogViewModel.achievementCelebration.collectAsStateWithLifecycle()
     val searchQuery by catalogViewModel.searchQuery.collectAsStateWithLifecycle()
     val sortOption by catalogViewModel.sortOption.collectAsStateWithLifecycle()
     val selectedGenre by catalogViewModel.selectedGenre.collectAsStateWithLifecycle()
@@ -335,6 +421,7 @@ private fun ResonanceAuthenticatedShell(
 
     var showFullPlayer by rememberSaveable { mutableStateOf(false) }
     var showLyricsOverlay by rememberSaveable { mutableStateOf(false) }
+    var showStreakSheet by rememberSaveable { mutableStateOf(false) }
     var openEqOnPlayer by remember { mutableStateOf(false) }
     var selectedSongForOptions by remember { mutableStateOf<Song?>(null) }
 
@@ -360,281 +447,344 @@ private fun ResonanceAuthenticatedShell(
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
+    var selectedTab by rememberSaveable { mutableStateOf(Routes.HOME) }
 
     val navItems = remember {
         listOf(
             NavTabItem(Routes.HOME, "Home", Icons.Filled.Home, Icons.Outlined.Home),
             NavTabItem(Routes.EXPLORE, "Explore", Icons.Filled.Explore, Icons.Outlined.Explore),
             NavTabItem(Routes.LIBRARY, "Library", Icons.Filled.LibraryMusic, Icons.Outlined.LibraryMusic),
-            NavTabItem(Routes.PLAYLISTS, "Playlists", Icons.Filled.QueueMusic, Icons.Outlined.QueueMusic),
+            NavTabItem(Routes.PLAYLISTS, "Playlists", Icons.AutoMirrored.Filled.QueueMusic, Icons.AutoMirrored.Outlined.QueueMusic),
             NavTabItem(Routes.PROFILE, "Profile", Icons.Filled.Person, Icons.Outlined.Person)
         )
     }
 
-    val isTopLevelRoute = navItems.any { it.route == currentRoute }
+    val isTopLevelRoute = currentRoute == null || currentRoute == Routes.MAIN_TABS
+
+    val switchToTab: (String) -> Unit = { targetTab ->
+        selectedTab = targetTab
+        if (navController.currentDestination?.route != Routes.MAIN_TABS) {
+            navController.popBackStack(Routes.MAIN_TABS, inclusive = false)
+        }
+    }
 
     val playSongs: (Song, List<Song>, Long) -> Unit = { song, queue, startPos ->
         playerViewModel.playSong(song, queue, preferredQuality, startPos)
     }
 
+    val neu = LocalNeumorphicColors.current
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(ResonanceGradients.DeepBackdrop)
+            .background(ResonanceGradients.adaptiveBackdrop())
     ) {
-        val useNavigationRail = maxWidth >= 600.dp
+        val responsiveInfo = rememberCurrentResponsiveWindowInfo(
+            maxWidthDp = maxWidth.value.toInt(),
+            maxHeightDp = maxHeight.value.toInt()
+        )
+        val useNavigationRail = responsiveInfo.useNavigationRail
 
-        Scaffold(
-            containerColor = Color.Transparent,
-            contentWindowInsets = WindowInsets.safeDrawing,
-            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-            bottomBar = {
-                if (!useNavigationRail) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        MiniPlayerBar(
-                            playback = playbackState,
-                            onExpand = { showFullPlayer = true },
-                            onTogglePlayPause = { playerViewModel.togglePlayPause() },
-                            onNext = { playerViewModel.next() },
-                            onOpenLyrics = { showLyricsOverlay = true }
-                        )
-                        if (isTopLevelRoute) {
-                            NavigationBar(
-                                containerColor = CharcoalDeep.copy(alpha = 0.96f),
-                                tonalElevation = 0.dp,
-                                modifier = Modifier.testTag("bottom_navigation_bar")
-                            ) {
-                                navItems.forEach { item ->
-                                    val selected = currentRoute == item.route
-                                    NavigationBarItem(
-                                        selected = selected,
-                                        onClick = {
-                                            navController.navigate(item.route) {
-                                                popUpTo(navController.graph.findStartDestination().id) {
-                                                    saveState = true
-                                                }
-                                                launchSingleTop = true
-                                                restoreState = true
-                                            }
-                                        },
-                                        icon = {
-                                            Icon(
-                                                imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
-                                                contentDescription = item.label
-                                            )
-                                        },
-                                        label = { Text(item.label) },
-                                        colors = NavigationBarItemDefaults.colors(
-                                            selectedIconColor = VioletPrimary,
-                                            selectedTextColor = VioletPrimary,
-                                            indicatorColor = CharcoalElevated,
-                                            unselectedIconColor = TextSecondary,
-                                            unselectedTextColor = TextSecondary
-                                        ),
-                                        modifier = Modifier.testTag("nav_tab_${item.route}")
-                                    )
+        CompositionLocalProvider(LocalResponsiveWindowInfo provides responsiveInfo) {
+            Scaffold(
+                containerColor = Color.Transparent,
+                contentWindowInsets = WindowInsets.safeDrawing,
+                snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+                bottomBar = {
+                    if (!useNavigationRail) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            MiniPlayerBar(
+                                playback = playbackState,
+                                onExpand = { showFullPlayer = true },
+                                onTogglePlayPause = { playerViewModel.togglePlayPause() },
+                                onNext = { playerViewModel.next() },
+                                onOpenLyrics = { showLyricsOverlay = true }
+                            )
+                            if (isTopLevelRoute) {
+                                NavigationBar(
+                                    containerColor = neu.navBarBackground,
+                                    tonalElevation = 0.dp,
+                                    modifier = Modifier.testTag("bottom_navigation_bar")
+                                ) {
+                                    navItems.forEach { item ->
+                                        val selected = selectedTab == item.route
+                                        NavigationBarItem(
+                                            selected = selected,
+                                            onClick = { switchToTab(item.route) },
+                                            alwaysShowLabel = !responsiveInfo.isSmallWidth || selected,
+                                            icon = {
+                                                Icon(
+                                                    imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
+                                                    contentDescription = item.label
+                                                )
+                                            },
+                                            label = {
+                                                Text(
+                                                    text = item.label,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    softWrap = false
+                                                )
+                                            },
+                                            colors = NavigationBarItemDefaults.colors(
+                                                selectedIconColor = neu.accent,
+                                                selectedTextColor = neu.accent,
+                                                indicatorColor = neu.elevated,
+                                                unselectedIconColor = neu.textSecondary,
+                                                unselectedTextColor = neu.textSecondary
+                                            ),
+                                            modifier = Modifier.testTag("nav_tab_${item.route}")
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
-            }
-        ) { innerPadding ->
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-            ) {
-                if (useNavigationRail && isTopLevelRoute) {
-                    NavigationRail(
-                        containerColor = CharcoalDeep.copy(alpha = 0.96f),
-                        modifier = Modifier.fillMaxHeight()
-                    ) {
-                        navItems.forEach { item ->
-                            val selected = currentRoute == item.route
-                            NavigationRailItem(
-                                selected = selected,
-                                onClick = {
-                                    navController.navigate(item.route) {
-                                        popUpTo(navController.graph.findStartDestination().id) {
-                                            saveState = true
-                                        }
-                                        launchSingleTop = true
-                                        restoreState = true
-                                    }
-                                },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
-                                        contentDescription = item.label
+            ) { innerPadding ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                ) {
+                    if (useNavigationRail && isTopLevelRoute) {
+                        NavigationRail(
+                            containerColor = neu.navBarBackground,
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .verticalScroll(rememberScrollState())
+                        ) {
+                            navItems.forEach { item ->
+                                val selected = selectedTab == item.route
+                                NavigationRailItem(
+                                    selected = selected,
+                                    onClick = { switchToTab(item.route) },
+                                    icon = {
+                                        Icon(
+                                            imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
+                                            contentDescription = item.label
+                                        )
+                                    },
+                                    label = {
+                                        Text(
+                                            text = item.label,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
+                                    colors = NavigationRailItemDefaults.colors(
+                                        selectedIconColor = neu.accent,
+                                        selectedTextColor = neu.accent,
+                                        indicatorColor = neu.elevated,
+                                        unselectedIconColor = neu.textSecondary,
+                                        unselectedTextColor = neu.textSecondary
                                     )
-                                },
-                                label = { Text(item.label) },
-                                colors = NavigationRailItemDefaults.colors(
-                                    selectedIconColor = VioletPrimary,
-                                    selectedTextColor = VioletPrimary,
-                                    indicatorColor = CharcoalElevated,
-                                    unselectedIconColor = TextSecondary,
-                                    unselectedTextColor = TextSecondary
                                 )
-                            )
+                            }
                         }
                     }
-                }
 
-                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                    NavHost(
-                        navController = navController,
-                        startDestination = Routes.HOME
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        composable(Routes.HOME) {
-                            HomeScreen(
-                                userProfile = userProfile,
-                                dashboardState = dashboardState,
-                                recentlyPlayed = playHistory,
-                                currentSongId = playbackState.currentSong?.id,
-                                isPlaying = playbackState.isPlaying,
-                                isOnline = playbackState.isOnline,
-                                favouriteIds = favouriteIds,
-                                downloadedIds = downloadedIds,
-                                onSearchClick = { navController.navigate(Routes.EXPLORE) },
-                                onProfileClick = { navController.navigate(Routes.PROFILE) },
-                                onPlaySong = { song, queue -> playSongs(song, queue, 0L) },
-                                onAlbumClick = { album -> navController.navigate("album/${album.id}") },
-                                onFeaturedPlaylistClick = { fp -> navController.navigate("featured_playlist/${fp.id}") },
-                                onToggleFavourite = { songId -> catalogViewModel.toggleFavourite(songId) },
-                                onSongMoreClick = { song -> selectedSongForOptions = song },
-                                onExploreAllClick = { navController.navigate(Routes.EXPLORE) }
-                            )
-                        }
-
-                        composable(Routes.EXPLORE) {
-                            val allSongs = (dashboardState as? UiState.Success)?.data?.songs.orEmpty()
-                            val filtered = remember(allSongs, searchQuery, sortOption, selectedGenre) {
-                                catalogViewModel.filterAndSortSongs(allSongs)
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .widthIn(max = responsiveInfo.maxContentWidth)
+                        ) {
+                            NavHost(
+                                navController = navController,
+                                startDestination = Routes.MAIN_TABS,
+                                enterTransition = { fadeIn(animationSpec = tween(200)) },
+                                exitTransition = { fadeOut(animationSpec = tween(160)) },
+                                popEnterTransition = { fadeIn(animationSpec = tween(200)) },
+                                popExitTransition = { fadeOut(animationSpec = tween(160)) }
+                            ) {
+                        composable(Routes.MAIN_TABS) {
+                            BackHandler(enabled = selectedTab != Routes.HOME) {
+                                selectedTab = Routes.HOME
                             }
-                            ExploreScreen(
-                                dashboardState = dashboardState,
-                                searchQuery = searchQuery,
-                                sortOption = sortOption,
-                                selectedGenre = selectedGenre,
-                                filteredSongs = filtered,
-                                currentSongId = playbackState.currentSong?.id,
-                                isPlaying = playbackState.isPlaying,
-                                favouriteIds = favouriteIds,
-                                downloadedIds = downloadedIds,
-                                hasMorePages = hasMorePages,
-                                isLoadingMore = isLoadingMore,
-                                onSearchQueryChange = { catalogViewModel.setSearchQuery(it) },
-                                onSortChange = { catalogViewModel.setSortOption(it) },
-                                onGenreSelect = { catalogViewModel.setSelectedGenre(it) },
-                                onPlaySong = { song, queue -> playSongs(song, queue, 0L) },
-                                onAlbumClick = { album -> navController.navigate("album/${album.id}") },
-                                onArtistClick = { artist -> navController.navigate("artist/${artist.id}") },
-                                onToggleFavourite = { catalogViewModel.toggleFavourite(it) },
-                                onSongMoreClick = { selectedSongForOptions = it },
-                                onLoadMore = { catalogViewModel.loadNextSongsPage() }
-                            )
-                        }
+                            Crossfade(
+                                targetState = selectedTab,
+                                animationSpec = tween(durationMillis = 180),
+                                label = "main_tab_crossfade"
+                            ) { activeTab ->
+                                when (activeTab) {
+                                    Routes.HOME -> {
+                                        HomeScreen(
+                                            userProfile = userProfile,
+                                            dashboardState = dashboardState,
+                                            recentlyPlayed = playHistory,
+                                            currentSongId = playbackState.currentSong?.id,
+                                            isPlaying = playbackState.isPlaying,
+                                            isOnline = playbackState.isOnline,
+                                            favouriteIds = favouriteIds,
+                                            downloadedIds = downloadedIds,
+                                            onSearchClick = { switchToTab(Routes.EXPLORE) },
+                                            onProfileClick = { switchToTab(Routes.PROFILE) },
+                                            onPlaySong = { song, queue -> playSongs(song, queue, 0L) },
+                                            onAlbumClick = { album -> navController.navigate("album/${album.id}") },
+                                            onFeaturedPlaylistClick = { fp -> navController.navigate("featured_playlist/${fp.id}") },
+                                            onToggleFavourite = { songId -> catalogViewModel.toggleFavourite(songId) },
+                                            onSongMoreClick = { song -> selectedSongForOptions = song },
+                                            onExploreAllClick = { switchToTab(Routes.EXPLORE) },
+                                            isTrustedAdmin = isTrustedAdmin,
+                                            onOpenAdminDashboard = {
+                                                if (isTrustedAdmin) {
+                                                    navController.navigate(Routes.ADMIN_DASHBOARD)
+                                                }
+                                            },
+                                            listeningStats = listeningStats,
+                                            playlistsCount = userPlaylists.size,
+                                            onOpenStreakSheet = { showStreakSheet = true }
+                                        )
+                                    }
 
-                        composable(Routes.LIBRARY) {
-                            LibraryScreen(
-                                dashboardState = dashboardState,
-                                cachedOfflineSongs = cachedOfflineSongs,
-                                favouriteIds = favouriteIds,
-                                playHistory = playHistory,
-                                downloads = downloads,
-                                currentSongId = playbackState.currentSong?.id,
-                                isPlaying = playbackState.isPlaying,
-                                isOnline = playbackState.isOnline,
-                                onPlaySong = playSongs,
-                                onAlbumClick = { album -> navController.navigate("album/${album.id}") },
-                                onArtistClick = { artist -> navController.navigate("artist/${artist.id}") },
-                                onToggleFavourite = { catalogViewModel.toggleFavourite(it) },
-                                onSongMoreClick = { selectedSongForOptions = it },
-                                onClearHistory = { catalogViewModel.clearPlayHistory() },
-                                onPauseDownload = { catalogViewModel.pauseDownload(it) },
-                                onResumeDownload = { song ->
-                                    catalogViewModel.startOrResumeDownload(
-                                        song = song,
-                                        quality = preferredQuality,
-                                        backendBaseUrl = appSettings.backendBaseUrl,
-                                        allowPublicTestingMode = appSettings.publicDriveTestingEnabled
-                                    )
-                                },
-                                onDeleteDownload = { catalogViewModel.deleteDownload(it) },
-                                onClearAllDownloads = { catalogViewModel.clearAllDownloads() }
-                            )
-                        }
-
-                        composable(Routes.PLAYLISTS) {
-                            val featured = (dashboardState as? UiState.Success)?.data?.featuredPlaylists.orEmpty()
-                            PlaylistsScreen(
-                                personalPlaylists = userPlaylists,
-                                featuredPlaylists = featured,
-                                onCreatePlaylist = { catalogViewModel.createPlaylist(it) },
-                                onDeletePlaylist = { catalogViewModel.deletePlaylist(it) },
-                                onOpenPersonalPlaylist = { pl -> navController.navigate("user_playlist/${pl.id}") },
-                                onOpenFeaturedPlaylist = { fp -> navController.navigate("featured_playlist/${fp.id}") }
-                            )
-                        }
-
-                        composable(Routes.PROFILE) {
-                            ProfileScreen(
-                                firebaseUser = firebaseUser,
-                                userProfile = userProfile,
-                                appSettings = appSettings,
-                                isTrustedAdmin = isTrustedAdmin,
-                                onSelectAudioQuality = { catalogViewModel.updatePreferredAudioQuality(it) },
-                                onToggleNotifications = { catalogViewModel.updateNotificationPreference(it) },
-                                onOpenEqualizer = {
-                                    if (playbackState.currentSong != null) {
-                                        openEqOnPlayer = true
-                                        showFullPlayer = true
-                                    } else {
-                                        scope.launch {
-                                            snackbarHostState.showSnackbar("Play any track to adjust the Studio Audio Equalizer.")
+                                    Routes.EXPLORE -> {
+                                        val allSongs = (dashboardState as? UiState.Success)?.data?.songs.orEmpty()
+                                        val filtered = remember(allSongs, searchQuery, sortOption, selectedGenre) {
+                                            catalogViewModel.filterAndSortSongs(allSongs)
                                         }
+                                        ExploreScreen(
+                                            dashboardState = dashboardState,
+                                            searchQuery = searchQuery,
+                                            sortOption = sortOption,
+                                            selectedGenre = selectedGenre,
+                                            filteredSongs = filtered,
+                                            currentSongId = playbackState.currentSong?.id,
+                                            isPlaying = playbackState.isPlaying,
+                                            favouriteIds = favouriteIds,
+                                            downloadedIds = downloadedIds,
+                                            hasMorePages = hasMorePages,
+                                            isLoadingMore = isLoadingMore,
+                                            onSearchQueryChange = { catalogViewModel.setSearchQuery(it) },
+                                            onSortChange = { catalogViewModel.setSortOption(it) },
+                                            onGenreSelect = { catalogViewModel.setSelectedGenre(it) },
+                                            onPlaySong = { song, queue -> playSongs(song, queue, 0L) },
+                                            onAlbumClick = { album -> navController.navigate("album/${album.id}") },
+                                            onArtistClick = { artist -> navController.navigate("artist/${artist.id}") },
+                                            onToggleFavourite = { catalogViewModel.toggleFavourite(it) },
+                                            onSongMoreClick = { selectedSongForOptions = it },
+                                            onLoadMore = { catalogViewModel.loadNextSongsPage() }
+                                        )
                                     }
-                                },
-                                onOpenAdminDashboard = {
-                                    if (isTrustedAdmin) {
-                                        navController.navigate(Routes.ADMIN_DASHBOARD)
+
+                                    Routes.LIBRARY -> {
+                                        LibraryScreen(
+                                            dashboardState = dashboardState,
+                                            cachedOfflineSongs = cachedOfflineSongs,
+                                            favouriteIds = favouriteIds,
+                                            playHistory = playHistory,
+                                            downloads = downloads,
+                                            currentSongId = playbackState.currentSong?.id,
+                                            isPlaying = playbackState.isPlaying,
+                                            isOnline = playbackState.isOnline,
+                                            onPlaySong = playSongs,
+                                            onAlbumClick = { album -> navController.navigate("album/${album.id}") },
+                                            onArtistClick = { artist -> navController.navigate("artist/${artist.id}") },
+                                            onToggleFavourite = { catalogViewModel.toggleFavourite(it) },
+                                            onSongMoreClick = { selectedSongForOptions = it },
+                                            onClearHistory = { catalogViewModel.clearPlayHistory() },
+                                            onPauseDownload = { catalogViewModel.pauseDownload(it) },
+                                            onResumeDownload = { song ->
+                                                catalogViewModel.startOrResumeDownload(
+                                                    song = song,
+                                                    quality = preferredQuality,
+                                                    backendBaseUrl = appSettings.backendBaseUrl,
+                                                    allowPublicTestingMode = appSettings.publicDriveTestingEnabled
+                                                )
+                                            },
+                                            onDeleteDownload = { catalogViewModel.deleteDownload(it) },
+                                            onClearAllDownloads = { catalogViewModel.clearAllDownloads() }
+                                        )
                                     }
-                                },
-                                onSignInClick = onSignInClick,
-                                onSignOut = onSignOut,
-                                onUpdateThemeMode = { mode ->
-                                    scope.launch { prefs.setThemeMode(mode) }
-                                },
-                                onUpdateCrossfade = { secs ->
-                                    scope.launch { prefs.setCrossfadeSeconds(secs) }
-                                },
-                                onToggleExplicitFilter = { enabled ->
-                                    scope.launch { prefs.setExplicitFilterEnabled(enabled) }
-                                },
-                                onToggleDataSaver = { enabled ->
-                                    scope.launch { prefs.setDataSaverEnabled(enabled) }
-                                },
-                                onUpdateDefaultSleepTimer = { mins ->
-                                    scope.launch { prefs.setDefaultSleepTimerMinutes(mins) }
-                                },
-                                onUpdateLyricsFontSize = { size ->
-                                    scope.launch { prefs.setLyricsFontSize(size) }
-                                },
-                                onClearCache = {
-                                    catalogViewModel.clearAllDownloads()
-                                },
-                                onExportBackup = {
-                                    val backupJson = buildString {
-                                        append("{\n  \"app\": \"Resonance\",\n  \"exportedAt\": ${System.currentTimeMillis()},\n")
-                                        append("  \"favouritesCount\": ${favouriteIds.size},\n")
-                                        append("  \"playlistsCount\": ${userPlaylists.size}\n}")
+
+                                    Routes.PLAYLISTS -> {
+                                        val data = (dashboardState as? UiState.Success)?.data
+                                        val featured = data?.featuredPlaylists.orEmpty()
+                                        val allSongs = data?.songs.orEmpty()
+                                        PlaylistsScreen(
+                                            personalPlaylists = userPlaylists,
+                                            featuredPlaylists = featured,
+                                            onCreatePlaylist = { catalogViewModel.createPlaylist(it) },
+                                            onRenamePlaylist = { pl, newName -> catalogViewModel.renamePlaylist(pl, newName) },
+                                            onDeletePlaylist = { catalogViewModel.deletePlaylist(it) },
+                                            onOpenPersonalPlaylist = { pl -> navController.navigate("user_playlist/${pl.id}") },
+                                            onOpenFeaturedPlaylist = { fp -> navController.navigate("featured_playlist/${fp.id}") },
+                                            onQuickPlayPersonal = { pl ->
+                                                val songs = pl.songIds.mapNotNull { id -> allSongs.firstOrNull { it.id == id } }
+                                                songs.firstOrNull()?.let { first -> playSongs(first, songs, 0L) }
+                                            },
+                                            onQuickPlayFeatured = { fp ->
+                                                val songs = fp.songIds.mapNotNull { id -> allSongs.firstOrNull { it.id == id } }
+                                                songs.firstOrNull()?.let { first -> playSongs(first, songs, 0L) }
+                                            }
+                                        )
                                     }
-                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                    clipboard?.setPrimaryClip(ClipData.newPlainText("Resonance Library Backup", backupJson))
+
+                                    Routes.PROFILE -> {
+                                        ProfileScreen(
+                                            firebaseUser = firebaseUser,
+                                            userProfile = userProfile,
+                                            appSettings = appSettings,
+                                            isTrustedAdmin = isTrustedAdmin,
+                                            onToggleNotifications = { catalogViewModel.updateNotificationPreference(it) },
+                                            onOpenEqualizer = {
+                                                if (playbackState.currentSong != null) {
+                                                    openEqOnPlayer = true
+                                                    showFullPlayer = true
+                                                } else {
+                                                    scope.launch {
+                                                        snackbarHostState.showSnackbar("Play any track to adjust the Studio Audio Equalizer.")
+                                                    }
+                                                }
+                                            },
+                                            onOpenAdminDashboard = {
+                                                if (isTrustedAdmin) {
+                                                    navController.navigate(Routes.ADMIN_DASHBOARD)
+                                                }
+                                            },
+                                            onSignInClick = onSignInClick,
+                                            onSignOut = onSignOut,
+                                            onUpdateThemeMode = { mode ->
+                                                scope.launch { prefs.setThemeMode(mode) }
+                                            },
+                                            onToggleExplicitFilter = { enabled ->
+                                                scope.launch { prefs.setExplicitFilterEnabled(enabled) }
+                                            },
+                                            onToggleDataSaver = { enabled ->
+                                                scope.launch { prefs.setDataSaverEnabled(enabled) }
+                                            },
+                                            onUpdateDefaultSleepTimer = { mins ->
+                                                scope.launch { prefs.setDefaultSleepTimerMinutes(mins) }
+                                            },
+                                            onUpdateLyricsFontSize = { size ->
+                                                scope.launch { prefs.setLyricsFontSize(size) }
+                                            },
+                                            onClearCache = {
+                                                catalogViewModel.clearAllDownloads()
+                                            },
+                                            onExportBackup = {
+                                                val backupJson = buildString {
+                                                    append("{\n  \"app\": \"Resonance\",\n  \"exportedAt\": ${System.currentTimeMillis()},\n")
+                                                    append("  \"favouritesCount\": ${favouriteIds.size},\n")
+                                                    append("  \"playlistsCount\": ${userPlaylists.size}\n}")
+                                                }
+                                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                                clipboard?.setPrimaryClip(ClipData.newPlainText("Resonance Library Backup", backupJson))
+                                            },
+                                            listeningStats = listeningStats,
+                                            playlistsCount = userPlaylists.size,
+                                            favouritesCount = favouriteIds.size,
+                                            onOpenStreakSheet = { showStreakSheet = true }
+                                        )
+                                    }
                                 }
-                            )
+                            }
                         }
 
                         composable(Routes.ALBUM_DETAIL) { entry ->
@@ -655,6 +805,14 @@ private fun ResonanceAuthenticatedShell(
                                     onArtistClick = { artistId -> navController.navigate("artist/$artistId") },
                                     onToggleFavourite = { catalogViewModel.toggleFavourite(it) },
                                     onSongMoreClick = { selectedSongForOptions = it }
+                                )
+                            } else {
+                                BackHandler { navController.popBackStack() }
+                                EmptyStateCard(
+                                    title = "Album Not Found",
+                                    subtitle = "This album may have been removed or unpublished.",
+                                    actionLabel = "Go Back",
+                                    onAction = { navController.popBackStack() }
                                 )
                             }
                         }
@@ -678,6 +836,14 @@ private fun ResonanceAuthenticatedShell(
                                     onToggleFavourite = { catalogViewModel.toggleFavourite(it) },
                                     onSongMoreClick = { selectedSongForOptions = it }
                                 )
+                            } else {
+                                BackHandler { navController.popBackStack() }
+                                EmptyStateCard(
+                                    title = "Artist Not Found",
+                                    subtitle = "This artist profile is currently unavailable.",
+                                    actionLabel = "Go Back",
+                                    onAction = { navController.popBackStack() }
+                                )
                             }
                         }
 
@@ -693,6 +859,7 @@ private fun ResonanceAuthenticatedShell(
                                     coverImageUrl = playlist.coverImageUrl.ifBlank { playlistSongs.firstOrNull()?.coverImageUrl.orEmpty() },
                                     songs = playlistSongs,
                                     isEditablePersonalPlaylist = true,
+                                    availableSongs = allSongs,
                                     currentSongId = playbackState.currentSong?.id,
                                     isPlaying = playbackState.isPlaying,
                                     favouriteIds = favouriteIds,
@@ -700,8 +867,17 @@ private fun ResonanceAuthenticatedShell(
                                     onBack = { navController.popBackStack() },
                                     onPlaySong = { s, q -> playSongs(s, q, 0L) },
                                     onRemoveSong = { songId -> catalogViewModel.removeSongFromPlaylist(playlist, songId) },
+                                    onAddSongs = { ids -> catalogViewModel.addSongsToPlaylist(playlist, ids) },
                                     onToggleFavourite = { catalogViewModel.toggleFavourite(it) },
                                     onSongMoreClick = { selectedSongForOptions = it }
+                                )
+                            } else {
+                                BackHandler { navController.popBackStack() }
+                                EmptyStateCard(
+                                    title = "Playlist Not Found",
+                                    subtitle = "This playlist may have been deleted.",
+                                    actionLabel = "Go Back",
+                                    onAction = { navController.popBackStack() }
                                 )
                             }
                         }
@@ -727,6 +903,14 @@ private fun ResonanceAuthenticatedShell(
                                     onToggleFavourite = { catalogViewModel.toggleFavourite(it) },
                                     onSongMoreClick = { selectedSongForOptions = it }
                                 )
+                            } else {
+                                BackHandler { navController.popBackStack() }
+                                EmptyStateCard(
+                                    title = "Featured Playlist Not Found",
+                                    subtitle = "This curated playlist is currently unavailable.",
+                                    actionLabel = "Go Back",
+                                    onAction = { navController.popBackStack() }
+                                )
                             }
                         }
 
@@ -735,7 +919,7 @@ private fun ResonanceAuthenticatedShell(
                                 val adminViewModel: AdminViewModel = viewModel(
                                     key = "admin_$uid",
                                     factory = viewModelFactory {
-                                        initializer { AdminViewModel(catalogRepository, prefs) }
+                                        initializer { AdminViewModel(catalogRepository) }
                                     }
                                 )
                                 val adminState by adminViewModel.adminState.collectAsStateWithLifecycle()
@@ -744,7 +928,6 @@ private fun ResonanceAuthenticatedShell(
 
                                 AdminDashboardScreen(
                                     adminState = adminState,
-                                    appSettings = appSettings,
                                     isSaving = isSaving,
                                     statusMessage = statusMessage,
                                     adminViewModel = adminViewModel,
@@ -756,15 +939,10 @@ private fun ResonanceAuthenticatedShell(
                                 )
                             }
                         }
-                    }
+                            }
+                        }
 
-                    if (useNavigationRail) {
-                        Column(
-                            modifier = Modifier
-                                .align(androidx.compose.ui.Alignment.BottomCenter)
-                                .fillMaxWidth()
-                                .padding(horizontal = 24.dp, vertical = 8.dp)
-                        ) {
+                        if (useNavigationRail) {
                             MiniPlayerBar(
                                 playback = playbackState,
                                 onExpand = { showFullPlayer = true },
@@ -776,7 +954,6 @@ private fun ResonanceAuthenticatedShell(
                     }
                 }
             }
-        }
 
         // Expanding Full-Screen Player Overlay
         AnimatedVisibility(
@@ -888,6 +1065,23 @@ private fun ResonanceAuthenticatedShell(
                     showLyricsOverlay = true
                 }
             )
+        }
+
+        if (showStreakSheet) {
+            StreakAndAchievementsSheet(
+                stats = listeningStats,
+                playlistsCount = userPlaylists.size,
+                favouritesCount = favouriteIds.size,
+                onDismiss = { showStreakSheet = false }
+            )
+        }
+
+        achievementCelebration?.let { celebration ->
+            AchievementCelebrationDialog(
+                celebration = celebration,
+                onDismiss = { catalogViewModel.dismissAchievementCelebration() }
+            )
+        }
         }
     }
 }

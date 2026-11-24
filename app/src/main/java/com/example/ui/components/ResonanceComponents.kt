@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -10,7 +11,6 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -20,6 +20,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -43,6 +44,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -57,24 +59,18 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.domain.model.Song
-import com.example.ui.theme.CharcoalElevated
-import com.example.ui.theme.CharcoalSurface
-import com.example.ui.theme.CyanAccent
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.EmeraldSuccess
-import com.example.ui.theme.GlassBorder
+import com.example.ui.theme.LocalNeumorphicColors
 import com.example.ui.theme.LocalReduceMotion
 import com.example.ui.theme.RoseFavourite
-import com.example.ui.theme.TextMuted
-import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
-import com.example.ui.theme.VioletPrimary
 import java.util.Locale
 
 @Composable
@@ -85,6 +81,7 @@ fun ResonanceArtwork(
     shape: Shape = RoundedCornerShape(14.dp),
     isPlayingActive: Boolean = false
 ) {
+    val neu = LocalNeumorphicColors.current
     val reduceMotion = LocalReduceMotion.current
     val scale by animateFloatAsState(
         targetValue = if (isPlayingActive && !reduceMotion) 1.03f else 1f,
@@ -92,17 +89,17 @@ fun ResonanceArtwork(
         label = "artwork_scale"
     )
     val borderBrush = if (isPlayingActive) {
-        Brush.linearGradient(listOf(VioletPrimary, ElectricBlue, CyanAccent))
+        Brush.linearGradient(listOf(neu.accent, ElectricBlue, neu.accentCyan))
     } else {
-        Brush.linearGradient(listOf(GlassBorder, GlassBorder))
+        Brush.linearGradient(listOf(neu.borderHighlight, neu.darkShadow.copy(alpha = 0.25f)))
     }
 
     Box(
         modifier = modifier
             .scale(scale)
             .clip(shape)
-            .border(if (isPlayingActive) 1.5.dp else 0.75.dp, borderBrush, shape)
-            .background(CharcoalSurface)
+            .border(if (isPlayingActive) 1.6.dp else 0.85.dp, borderBrush, shape)
+            .background(neu.surface)
     ) {
         if (imageUrl.isNullOrBlank()) {
             Image(
@@ -128,7 +125,7 @@ fun ResonanceArtwork(
 fun AnimatedEqualizerBars(
     isPlaying: Boolean,
     modifier: Modifier = Modifier,
-    barColor: Color = VioletPrimary,
+    barColor: Color = MaterialTheme.colorScheme.primary,
     barWidth: Dp = 3.dp,
     maxHeight: Dp = 18.dp
 ) {
@@ -187,14 +184,20 @@ fun AnimatedFavouriteButton(
     modifier: Modifier = Modifier,
     testTag: String = "favourite_button"
 ) {
+    val neu = LocalNeumorphicColors.current
     val reduceMotion = LocalReduceMotion.current
     val scale by animateFloatAsState(
-        targetValue = if (isFavourite && !reduceMotion) 1.18f else 1f,
+        targetValue = if (isFavourite && !reduceMotion) 1.2f else 1f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
             stiffness = Spring.StiffnessMedium
         ),
         label = "heart_scale"
+    )
+    val tint by animateColorAsState(
+        targetValue = if (isFavourite) RoseFavourite else neu.textSecondary,
+        animationSpec = spring(),
+        label = "heart_tint"
     )
 
     IconButton(
@@ -206,7 +209,7 @@ fun AnimatedFavouriteButton(
         Icon(
             imageVector = if (isFavourite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
             contentDescription = if (isFavourite) "Remove from favourites" else "Add to favourites",
-            tint = if (isFavourite) RoseFavourite else TextSecondary,
+            tint = tint,
             modifier = Modifier.scale(scale)
         )
     }
@@ -217,6 +220,7 @@ fun ShimmerBox(
     modifier: Modifier = Modifier,
     shape: Shape = RoundedCornerShape(14.dp)
 ) {
+    val neu = LocalNeumorphicColors.current
     val reduceMotion = LocalReduceMotion.current
     val transition = rememberInfiniteTransition(label = "shimmer")
     val translate by transition.animateFloat(
@@ -228,11 +232,13 @@ fun ShimmerBox(
         ),
         label = "shimmer_x"
     )
+    val baseColor = neu.surface
+    val highlightColor = if (neu.isDark) neu.elevated else neu.lightShadow
     val brush = if (reduceMotion) {
-        Brush.linearGradient(listOf(CharcoalSurface, CharcoalElevated))
+        Brush.linearGradient(listOf(baseColor, highlightColor))
     } else {
         Brush.linearGradient(
-            colors = listOf(CharcoalSurface, CharcoalElevated, CharcoalSurface),
+            colors = listOf(baseColor, highlightColor, baseColor),
             start = Offset(translate - 300f, 0f),
             end = Offset(translate, 200f)
         )
@@ -281,16 +287,17 @@ fun EmptyStateCard(
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null
 ) {
-    Surface(
+    val neu = LocalNeumorphicColors.current
+    NeumorphicCard(
         modifier = modifier
             .fillMaxWidth()
             .padding(20.dp),
-        shape = RoundedCornerShape(24.dp),
-        color = CharcoalSurface.copy(alpha = 0.85f),
-        border = BorderStroke(1.dp, GlassBorder)
+        cornerRadius = 24.dp
     ) {
         Column(
-            modifier = Modifier.padding(24.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -306,27 +313,26 @@ fun EmptyStateCard(
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleLarge,
-                color = TextPrimary
+                color = neu.textPrimary,
+                textAlign = TextAlign.Center
             )
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodyMedium,
-                color = TextSecondary
+                color = neu.textSecondary,
+                textAlign = TextAlign.Center
             )
             if (actionLabel != null && onAction != null) {
-                Surface(
+                NeumorphicButton(
                     onClick = onAction,
-                    shape = RoundedCornerShape(50),
-                    color = VioletPrimary,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("empty_state_action")
+                    isAccent = true,
+                    cornerRadius = 24.dp,
+                    contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
+                    modifier = Modifier.testTag("empty_state_action")
                 ) {
                     Text(
                         text = actionLabel,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = Color.Black,
-                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp)
+                        style = MaterialTheme.typography.labelLarge
                     )
                 }
             }
@@ -346,24 +352,15 @@ fun MediaArtworkCard(
     modifier: Modifier = Modifier,
     testTag: String = "media_artwork_card"
 ) {
-    val reduceMotion = LocalReduceMotion.current
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed && !reduceMotion) 0.96f else 1f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
-        label = "card_spring"
-    )
-
-    Surface(
+    val neu = LocalNeumorphicColors.current
+    val responsive = LocalResponsiveWindowInfo.current
+    NeumorphicCard(
         modifier = modifier
-            .width(158.dp)
-            .scale(scale)
-            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
+            .width(responsive.mediaCardWidth)
             .testTag(testTag),
-        shape = RoundedCornerShape(18.dp),
-        color = CharcoalSurface.copy(alpha = 0.85f),
-        border = BorderStroke(1.dp, if (isPlaying) VioletPrimary.copy(alpha = 0.7f) else GlassBorder)
+        cornerRadius = 20.dp,
+        accentBorder = if (isPlaying) neu.accent.copy(alpha = 0.72f) else null,
+        onClick = onClick
     ) {
         Column(modifier = Modifier.padding(10.dp)) {
             Box(modifier = Modifier.fillMaxWidth().aspectRatio(1f)) {
@@ -375,7 +372,7 @@ fun MediaArtworkCard(
                 )
                 if (!badgeText.isNullOrBlank()) {
                     Surface(
-                        color = VioletPrimary.copy(alpha = 0.9f),
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.94f),
                         shape = RoundedCornerShape(50),
                         modifier = Modifier
                             .align(Alignment.TopStart)
@@ -384,31 +381,34 @@ fun MediaArtworkCard(
                         Text(
                             text = badgeText,
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color.Black,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                         )
                     }
                 }
                 if (onPlayClick != null) {
-                    Surface(
+                    NeumorphicIconButton(
                         onClick = onPlayClick,
-                        shape = CircleShape,
-                        color = VioletPrimary,
+                        size = 40.dp,
+                        isAccent = true,
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .padding(8.dp)
-                            .size(40.dp)
+                            .padding(6.dp)
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            if (isPlaying) {
-                                AnimatedEqualizerBars(isPlaying = true, barColor = Color.Black, maxHeight = 14.dp)
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Filled.PlayArrow,
-                                    contentDescription = "Play $title",
-                                    tint = Color.Black
-                                )
-                            }
+                        if (isPlaying) {
+                            AnimatedEqualizerBars(
+                                isPlaying = true,
+                                barColor = MaterialTheme.colorScheme.onPrimary,
+                                maxHeight = 14.dp
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Filled.PlayArrow,
+                                contentDescription = "Play $title",
+                                tint = MaterialTheme.colorScheme.onPrimary
+                            )
                         }
                     }
                 }
@@ -417,14 +417,14 @@ fun MediaArtworkCard(
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
-                color = if (isPlaying) VioletPrimary else TextPrimary,
+                color = if (isPlaying) neu.accent else neu.textPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodyMedium,
-                color = TextSecondary,
+                color = neu.textSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -445,56 +445,86 @@ fun SongRowItem(
     modifier: Modifier = Modifier,
     trailingRank: Int? = null
 ) {
+    val neu = LocalNeumorphicColors.current
     val reduceMotion = LocalReduceMotion.current
+    val responsive = LocalResponsiveWindowInfo.current
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed && !reduceMotion) 0.98f else 1f,
-        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+        targetValue = if (pressed && !reduceMotion) 0.975f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
         label = "row_spring"
     )
 
-    Surface(
+    val cardColor by animateColorAsState(
+        targetValue = if (isCurrentSong) neu.elevated else neu.surface,
+        animationSpec = spring(),
+        label = "row_bg"
+    )
+    val rowHorizPadding = if (responsive.isSmallWidth) 9.dp else 12.dp
+    val artworkSize = if (responsive.isSmallWidth) 46.dp else 52.dp
+    val artworkGap = if (responsive.isSmallWidth) 9.dp else 12.dp
+
+    Box(
         modifier = modifier
             .fillMaxWidth()
             .scale(scale)
-            .clickable(onClick = onPlayClick)
-            .testTag("song_row_${song.id}"),
-        shape = RoundedCornerShape(16.dp),
-        color = if (isCurrentSong) CharcoalElevated.copy(alpha = 0.9f) else CharcoalSurface.copy(alpha = 0.55f),
-        border = BorderStroke(
-            width = if (isCurrentSong) 1.dp else 0.5.dp,
-            color = if (isCurrentSong) VioletPrimary.copy(alpha = 0.65f) else GlassBorder
-        )
+            .neumorphicRaised(
+                cornerRadius = 18.dp,
+                shadowBlur = if (isCurrentSong) 10.dp else 7.dp,
+                offset = 3.dp,
+                surfaceColor = cardColor,
+                isPressed = pressed
+            )
+            .then(
+                if (isCurrentSong) {
+                    Modifier.border(1.2.dp, neu.accent.copy(alpha = 0.65f), RoundedCornerShape(18.dp))
+                } else {
+                    Modifier
+                }
+            )
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(
+                interactionSource = interactionSource,
+                indication = ripple(bounded = true, color = neu.accent.copy(alpha = 0.22f)),
+                onClick = onPlayClick
+            )
+            .testTag("song_row_${song.id}")
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = rowHorizPadding, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (trailingRank != null) {
                 Text(
                     text = String.format(Locale.US, "%02d", trailingRank),
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (trailingRank <= 3) VioletPrimary else TextMuted,
-                    modifier = Modifier.width(26.dp)
+                    color = if (trailingRank <= 3) neu.accent else neu.textMuted,
+                    modifier = Modifier.width(if (responsive.isSmallWidth) 22.dp else 26.dp)
                 )
             }
             ResonanceArtwork(
                 imageUrl = song.coverImageUrl,
                 contentDescription = "${song.title} cover",
                 isPlayingActive = isCurrentSong && isPlaying,
-                modifier = Modifier.size(52.dp),
+                modifier = Modifier.size(artworkSize),
                 shape = RoundedCornerShape(12.dp)
             )
-            Spacer(modifier = Modifier.width(12.dp))
+            Spacer(modifier = Modifier.width(artworkGap))
             Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     Text(
                         text = song.title,
                         style = MaterialTheme.typography.titleMedium,
-                        color = if (isCurrentSong) VioletPrimary else TextPrimary,
+                        color = if (isCurrentSong) neu.accent else neu.textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
@@ -511,7 +541,7 @@ fun SongRowItem(
                 Text(
                     text = "${song.artistName} • ${formatDurationMs(song.durationMs)}",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = TextSecondary,
+                    color = neu.textSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -519,6 +549,7 @@ fun SongRowItem(
             if (isCurrentSong) {
                 AnimatedEqualizerBars(
                     isPlaying = isPlaying,
+                    barColor = neu.accent,
                     maxHeight = 16.dp,
                     modifier = Modifier.padding(end = 4.dp)
                 )
@@ -537,7 +568,7 @@ fun SongRowItem(
                 Icon(
                     imageVector = Icons.Filled.MoreVert,
                     contentDescription = "Track options for ${song.title}",
-                    tint = TextSecondary
+                    tint = neu.textSecondary
                 )
             }
         }

@@ -19,10 +19,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
@@ -34,16 +34,12 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Lyrics
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
@@ -59,25 +55,27 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import com.example.R
-import com.example.ui.theme.CharcoalSurface
-import com.example.ui.theme.CyanAccent
+import com.example.ui.components.LocalResponsiveWindowInfo
+import com.example.ui.components.NeumorphicButton
+import com.example.ui.components.NeumorphicCard
 import com.example.ui.theme.ElectricBlue
-import com.example.ui.theme.GlassBorder
+import com.example.ui.theme.LocalNeumorphicColors
 import com.example.ui.theme.LocalReduceMotion
-import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.ResonanceGradients
 import com.example.ui.theme.RoseFavourite
-import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
-import com.example.ui.theme.VioletPrimary
 import kotlinx.coroutines.launch
 
 @Composable
 fun AnimatedSplashScreen() {
+    val neu = LocalNeumorphicColors.current
     val reduceMotion = LocalReduceMotion.current
+    val responsive = LocalResponsiveWindowInfo.current
     val transition = rememberInfiniteTransition(label = "splash_glow")
     val pulse by transition.animateFloat(
         initialValue = 0.94f,
@@ -88,50 +86,59 @@ fun AnimatedSplashScreen() {
         ),
         label = "pulse"
     )
+    val glowSize = if (responsive.isShortHeight) 128.dp else 164.dp
+    val logoSize = if (responsive.isShortHeight) 84.dp else 108.dp
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(ResonanceGradients.DeepBackdrop),
+            .background(ResonanceGradients.adaptiveBackdrop()),
         contentAlignment = Alignment.Center
     ) {
         Column(
+            modifier = Modifier
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = responsive.horizontalPadding, vertical = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(20.dp)
+            verticalArrangement = Arrangement.spacedBy(if (responsive.isShortHeight) 12.dp else 20.dp)
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Box(
                     modifier = Modifier
-                        .size(160.dp)
+                        .size(glowSize)
                         .scale(if (reduceMotion) 1f else pulse)
                         .clip(CircleShape)
                         .background(
                             Brush.radialGradient(
                                 colors = listOf(
-                                    VioletPrimary.copy(alpha = 0.38f),
+                                    neu.accent.copy(alpha = 0.35f),
                                     ElectricBlue.copy(alpha = 0.14f),
                                     Color.Transparent
                                 )
                             )
                         )
                 )
-                Image(
-                    painter = painterResource(id = R.drawable.app_icon_resonance),
-                    contentDescription = "Resonance logo",
-                    modifier = Modifier
-                        .size(108.dp)
-                        .clip(RoundedCornerShape(28.dp))
-                )
+                NeumorphicCard(cornerRadius = 28.dp) {
+                    Image(
+                        painter = painterResource(id = R.drawable.app_icon_resonance),
+                        contentDescription = "Resonance logo",
+                        modifier = Modifier
+                            .size(logoSize)
+                            .clip(RoundedCornerShape(28.dp))
+                    )
+                }
             }
             Text(
                 text = "RESONANCE",
                 style = MaterialTheme.typography.headlineLarge,
-                color = TextPrimary
+                color = neu.textPrimary,
+                textAlign = TextAlign.Center
             )
             Text(
                 text = "Original Compositions",
                 style = MaterialTheme.typography.bodyMedium,
-                color = TextSecondary
+                color = neu.textSecondary,
+                textAlign = TextAlign.Center
             )
         }
     }
@@ -147,6 +154,8 @@ private data class OnboardingPage(
 fun OnboardingScreen(
     onFinished: () -> Unit
 ) {
+    val neu = LocalNeumorphicColors.current
+    val responsive = LocalResponsiveWindowInfo.current
     val pages = listOf(
         OnboardingPage(
             title = "Original Studio Works",
@@ -155,7 +164,7 @@ fun OnboardingScreen(
         ),
         OnboardingPage(
             title = "Lossless Flow & Background Play",
-            description = "Seamless Media3 playback with lock-screen controls, adaptive quality tiers, and offline listening.",
+            description = "Seamless Media3 playback with lock-screen controls, tactile soft-UI controls, and offline listening.",
             icon = Icons.Filled.GraphicEq
         ),
         OnboardingPage(
@@ -166,11 +175,14 @@ fun OnboardingScreen(
     )
     val pagerState = rememberPagerState(pageCount = { pages.size })
     val scope = rememberCoroutineScope()
+    val outerPadding = if (responsive.isShortHeight || responsive.isSmallWidth) 16.dp else 24.dp
+    val iconCardSize = if (responsive.isShortHeight) 74.dp else 98.dp
+    val iconSize = if (responsive.isShortHeight) 34.dp else 44.dp
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(ResonanceGradients.DeepBackdrop)
+            .background(ResonanceGradients.adaptiveBackdrop())
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
@@ -180,7 +192,7 @@ fun OnboardingScreen(
             contentScale = ContentScale.Crop,
             modifier = Modifier
                 .fillMaxSize()
-                .alpha(0.24f)
+                .alpha(if (neu.isDark) 0.22f else 0.08f)
         )
 
         Column(
@@ -188,7 +200,7 @@ fun OnboardingScreen(
                 .fillMaxSize()
                 .widthIn(max = 560.dp)
                 .align(Alignment.Center)
-                .padding(24.dp),
+                .padding(outerPadding),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             Row(
@@ -199,7 +211,7 @@ fun OnboardingScreen(
                     onClick = onFinished,
                     modifier = Modifier.testTag("onboarding_skip_button")
                 ) {
-                    Text("Skip", color = TextSecondary)
+                    Text("Skip", color = neu.textSecondary)
                 }
             }
 
@@ -211,37 +223,37 @@ fun OnboardingScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 12.dp),
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = VioletPrimary.copy(alpha = 0.16f),
-                        border = BorderStroke(1.dp, VioletPrimary.copy(alpha = 0.5f)),
-                        modifier = Modifier.size(96.dp)
+                    NeumorphicCard(
+                        cornerRadius = 48.dp,
+                        accentBorder = neu.accent.copy(alpha = 0.4f),
+                        modifier = Modifier.size(iconCardSize)
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = page.icon,
                                 contentDescription = page.title,
-                                tint = VioletPrimary,
-                                modifier = Modifier.size(44.dp)
+                                tint = neu.accent,
+                                modifier = Modifier.size(iconSize)
                             )
                         }
                     }
-                    Spacer(modifier = Modifier.height(32.dp))
+                    Spacer(modifier = Modifier.height(if (responsive.isShortHeight) 16.dp else 32.dp))
                     Text(
                         text = page.title,
                         style = MaterialTheme.typography.headlineMedium,
-                        color = TextPrimary,
+                        color = neu.textPrimary,
                         textAlign = TextAlign.Center
                     )
-                    Spacer(modifier = Modifier.height(14.dp))
+                    Spacer(modifier = Modifier.height(if (responsive.isShortHeight) 8.dp else 14.dp))
                     Text(
                         text = page.description,
                         style = MaterialTheme.typography.bodyLarge,
-                        color = TextSecondary,
+                        color = neu.textSecondary,
                         textAlign = TextAlign.Center
                     )
                 }
@@ -250,7 +262,7 @@ fun OnboardingScreen(
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(20.dp)
+                verticalArrangement = Arrangement.spacedBy(if (responsive.isShortHeight) 12.dp else 20.dp)
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     repeat(pages.size) { index ->
@@ -260,11 +272,11 @@ fun OnboardingScreen(
                                 .height(6.dp)
                                 .width(if (active) 28.dp else 8.dp)
                                 .clip(RoundedCornerShape(50))
-                                .background(if (active) VioletPrimary else TextSecondary.copy(alpha = 0.35f))
+                                .background(if (active) neu.accent else neu.textSecondary.copy(alpha = 0.35f))
                         )
                     }
                 }
-                Button(
+                NeumorphicButton(
                     onClick = {
                         if (pagerState.currentPage < pages.lastIndex) {
                             scope.launch { pagerState.animateScrollToPage(pagerState.currentPage + 1) }
@@ -272,16 +284,15 @@ fun OnboardingScreen(
                             onFinished()
                         }
                     },
-                    shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = VioletPrimary, contentColor = ObsidianBlack),
+                    isAccent = true,
+                    cornerRadius = 18.dp,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(54.dp)
                         .testTag("onboarding_next_button")
                 ) {
                     AnimatedContent(targetState = pagerState.currentPage == pages.lastIndex, label = "cta") { isLast ->
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(if (isLast) "Enter Resonance" else "Continue", style = MaterialTheme.typography.labelLarge)
+                            Text(if (isLast) "Enter Resonance" else "Continue", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                             Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null)
                         }
                     }
@@ -300,11 +311,15 @@ fun GoogleSignInScreen(
     onDismissError: () -> Unit
 ) {
     val context = LocalContext.current
+    val neu = LocalNeumorphicColors.current
+    val responsive = LocalResponsiveWindowInfo.current
+    val outerPadding = if (responsive.isShortHeight || responsive.isSmallWidth) 16.dp else 24.dp
+    val logoSize = if (responsive.isShortHeight) 68.dp else 92.dp
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(ObsidianBlack)
+            .background(ResonanceGradients.adaptiveBackdrop())
     ) {
         Image(
             painter = painterResource(id = R.drawable.img_hero_featured),
@@ -312,20 +327,7 @@ fun GoogleSignInScreen(
             contentScale = ContentScale.Crop,
             modifier = Modifier
                 .fillMaxSize()
-                .alpha(0.45f)
-        )
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            ObsidianBlack.copy(alpha = 0.45f),
-                            ObsidianBlack.copy(alpha = 0.85f),
-                            ObsidianBlack
-                        )
-                    )
-                )
+                .alpha(if (neu.isDark) 0.32f else 0.10f)
         )
 
         Column(
@@ -333,57 +335,64 @@ fun GoogleSignInScreen(
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
                 .widthIn(max = 520.dp)
                 .align(Alignment.Center)
-                .padding(24.dp),
+                .padding(outerPadding),
             verticalArrangement = Arrangement.SpaceBetween,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Spacer(modifier = Modifier.height(24.dp))
+            if (!responsive.isShortHeight) {
+                Spacer(modifier = Modifier.height(24.dp))
+            }
 
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Image(
-                    painter = painterResource(id = R.drawable.app_icon_resonance),
-                    contentDescription = "Resonance emblem",
-                    modifier = Modifier
-                        .size(92.dp)
-                        .clip(RoundedCornerShape(24.dp))
-                )
-                Spacer(modifier = Modifier.height(20.dp))
+                NeumorphicCard(cornerRadius = 26.dp) {
+                    Image(
+                        painter = painterResource(id = R.drawable.app_icon_resonance),
+                        contentDescription = "Resonance emblem",
+                        modifier = Modifier
+                            .size(logoSize)
+                            .clip(RoundedCornerShape(26.dp))
+                    )
+                }
+                Spacer(modifier = Modifier.height(if (responsive.isShortHeight) 12.dp else 20.dp))
                 Text(
                     text = "Resonance",
-                    style = MaterialTheme.typography.displayLarge,
-                    color = TextPrimary
+                    style = if (responsive.isShortHeight) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.displayLarge,
+                    color = neu.textPrimary,
+                    textAlign = TextAlign.Center
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
                     text = "Private studio catalog & original music streaming",
                     style = MaterialTheme.typography.bodyLarge,
-                    color = TextSecondary,
+                    color = neu.textSecondary,
                     textAlign = TextAlign.Center
                 )
             }
 
-            Surface(
-                shape = RoundedCornerShape(24.dp),
-                color = CharcoalSurface.copy(alpha = 0.88f),
-                border = BorderStroke(1.dp, GlassBorder),
+            Spacer(modifier = Modifier.height(if (responsive.isShortHeight) 16.dp else 24.dp))
+
+            NeumorphicCard(
+                cornerRadius = 24.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
-                    modifier = Modifier.padding(24.dp),
+                    modifier = Modifier.padding(if (responsive.isSmallWidth) 16.dp else 24.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
                         text = "Sign in or explore as guest",
                         style = MaterialTheme.typography.titleLarge,
-                        color = TextPrimary
+                        color = neu.textPrimary,
+                        textAlign = TextAlign.Center
                     )
                     Text(
-                        text = "Access published compositions and stream instantly. You can set up your Google account anytime from your Profile.",
+                        text = "Access published compositions and stream instantly. You can sign in with Google anytime from Profile.",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = TextSecondary,
+                        color = neu.textSecondary,
                         textAlign = TextAlign.Center
                     )
 
@@ -398,16 +407,16 @@ fun GoogleSignInScreen(
                                 Text(
                                     text = authError,
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = TextPrimary
+                                    color = neu.textPrimary
                                 )
                                 TextButton(onClick = onDismissError) {
-                                    Text("Dismiss", color = CyanAccent)
+                                    Text("Dismiss", color = neu.accentCyan)
                                 }
                             }
                         }
                     }
 
-                    Button(
+                    NeumorphicButton(
                         onClick = {
                             val activity = context as? Activity
                             if (activity != null) {
@@ -415,44 +424,38 @@ fun GoogleSignInScreen(
                             }
                         },
                         enabled = !isSigningIn,
-                        shape = RoundedCornerShape(16.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = VioletPrimary,
-                            contentColor = ObsidianBlack
-                        ),
+                        isAccent = true,
+                        cornerRadius = 16.dp,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(52.dp)
-                            .minimumInteractiveComponentSize()
                             .testTag("google_sign_in_button")
                     ) {
                         if (isSigningIn) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(22.dp),
-                                color = ObsidianBlack,
+                                color = MaterialTheme.colorScheme.onPrimary,
                                 strokeWidth = 2.5.dp
                             )
                         } else {
                             Text(
                                 text = "Sign in with Google",
-                                style = MaterialTheme.typography.labelLarge
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold
                             )
                         }
                     }
 
-                    OutlinedButton(
+                    NeumorphicButton(
                         onClick = onSkip,
-                        shape = RoundedCornerShape(16.dp),
+                        isAccent = false,
+                        cornerRadius = 16.dp,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(52.dp)
-                            .minimumInteractiveComponentSize()
                             .testTag("skip_sign_in_button")
                     ) {
                         Text(
                             text = "Skip for Now (Browse as Guest)",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = TextPrimary
+                            style = MaterialTheme.typography.labelLarge
                         )
                     }
                 }

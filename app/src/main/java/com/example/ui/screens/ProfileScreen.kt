@@ -2,9 +2,6 @@ package com.example.ui.screens
 
 import android.Manifest
 import android.app.Activity
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -15,8 +12,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -40,31 +35,22 @@ import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Explicit
 import androidx.compose.material.icons.filled.FormatSize
 import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -74,22 +60,23 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.ui.text.style.TextOverflow
 import com.example.data.local.AppSettings
-import com.example.domain.model.AudioQuality
+import com.example.domain.model.UserListeningStats
 import com.example.domain.model.UserProfile
 import com.example.service.ReleaseNotificationHelper
+import com.example.ui.components.LocalResponsiveWindowInfo
+import com.example.ui.components.NeumorphicButton
+import com.example.ui.components.NeumorphicCard
+import com.example.ui.components.NeumorphicChip
+import com.example.ui.components.ProfileStreakAndAchievementsCard
 import com.example.ui.theme.AmberWarning
-import com.example.ui.theme.CharcoalElevated
-import com.example.ui.theme.CharcoalSurface
-import com.example.ui.theme.CyanAccent
 import com.example.ui.theme.ElectricBlue
-import com.example.ui.theme.GlassBorder
-import com.example.ui.theme.ObsidianBlack
+import com.example.ui.theme.LocalNeumorphicColors
 import com.example.ui.theme.ResonanceGradients
 import com.example.ui.theme.RoseFavourite
-import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
-import com.example.ui.theme.VioletPrimary
 import com.google.firebase.auth.FirebaseUser
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -99,26 +86,48 @@ fun ProfileScreen(
     userProfile: UserProfile?,
     appSettings: AppSettings,
     isTrustedAdmin: Boolean,
-    onSelectAudioQuality: (AudioQuality) -> Unit,
     onToggleNotifications: (Boolean) -> Unit,
     onOpenEqualizer: () -> Unit,
     onOpenAdminDashboard: () -> Unit,
     onSignInClick: (Activity) -> Unit,
     onSignOut: () -> Unit,
     onUpdateThemeMode: (String) -> Unit,
-    onUpdateCrossfade: (Int) -> Unit,
     onToggleExplicitFilter: (Boolean) -> Unit,
     onToggleDataSaver: (Boolean) -> Unit,
     onUpdateDefaultSleepTimer: (Int) -> Unit,
     onUpdateLyricsFontSize: (String) -> Unit,
     onClearCache: () -> Unit = {},
-    onExportBackup: () -> Unit = {}
+    onExportBackup: () -> Unit = {},
+    listeningStats: UserListeningStats = UserListeningStats(),
+    playlistsCount: Int = 0,
+    favouritesCount: Int = 0,
+    onOpenStreakSheet: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val neu = LocalNeumorphicColors.current
+    val responsive = LocalResponsiveWindowInfo.current
+    val horizPad = responsive.horizontalPadding
+    val cardPad = if (responsive.isSmallWidth) 14.dp else 18.dp
+    val wrapChipRows = responsive.isSmallWidth || responsive.isLargeFontScale
+
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         onToggleNotifications(granted)
+        if (granted) {
+            ReleaseNotificationHelper.sendTestNotification(context)
+        }
+    }
+
+    val testNotifPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            ReleaseNotificationHelper.sendTestNotification(context)
+            Toast.makeText(context, "Release alert sent!", Toast.LENGTH_SHORT).show()
+        } else {
+            Toast.makeText(context, "Notification permission denied.", Toast.LENGTH_SHORT).show()
+        }
     }
 
     val displayName = userProfile?.displayName?.takeIf { it.isNotBlank() }
@@ -128,68 +137,76 @@ fun ProfileScreen(
         ?: firebaseUser?.email
         ?: "Browsing as guest"
     val photoUrl = userProfile?.photoUrl ?: firebaseUser?.photoUrl?.toString()
-    val currentQuality = AudioQuality.fromRaw(userProfile?.preferredAudioQuality)
     val notificationsEnabled = userProfile?.notificationsEnabled ?: true
-
-    var showAboutDialog by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .testTag("profile_screen"),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+        contentPadding = PaddingValues(horizontal = horizPad, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
-            Text("Profile & Studio", style = MaterialTheme.typography.headlineLarge, color = TextPrimary)
+            Text("Profile & Studio", style = MaterialTheme.typography.headlineLarge, color = neu.textPrimary)
         }
 
         // Profile Avatar & Role Badge Card
         item {
-            Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = CharcoalSurface,
-                border = BorderStroke(1.dp, GlassBorder),
+            NeumorphicCard(
+                cornerRadius = 22.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
-                    modifier = Modifier.padding(18.dp),
+                    modifier = Modifier.padding(cardPad),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    val avatarSize = if (responsive.isSmallWidth) 56.dp else 68.dp
                     if (!photoUrl.isNullOrBlank()) {
                         AsyncImage(
                             model = photoUrl,
                             contentDescription = "User profile photo",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
-                                .size(68.dp)
+                                .size(avatarSize)
                                 .clip(CircleShape)
                         )
                     } else {
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .size(68.dp)
+                                .size(avatarSize)
                                 .clip(CircleShape)
-                                .background(CharcoalElevated)
+                                .background(neu.elevated)
                         ) {
                             Text(
                                 text = displayName.take(1).uppercase(),
                                 style = MaterialTheme.typography.headlineMedium,
-                                color = VioletPrimary
+                                color = neu.accent
                             )
                         }
                     }
-                    Spacer(modifier = Modifier.width(16.dp))
+                    Spacer(modifier = Modifier.width(if (responsive.isSmallWidth) 12.dp else 16.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(displayName, style = MaterialTheme.typography.titleLarge, color = TextPrimary)
+                        Text(
+                            text = displayName,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = neu.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                         if (email.isNotBlank()) {
-                            Text(email, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                            Text(
+                                text = email,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = neu.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                         Spacer(modifier = Modifier.height(6.dp))
                         Surface(
                             shape = RoundedCornerShape(50),
-                            color = if (isTrustedAdmin) VioletPrimary.copy(alpha = 0.2f) else CyanAccent.copy(alpha = 0.16f)
+                            color = if (isTrustedAdmin) neu.accent.copy(alpha = 0.18f) else neu.accentCyan.copy(alpha = 0.16f)
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
@@ -199,13 +216,13 @@ fun ProfileScreen(
                                 Icon(
                                     Icons.Filled.VerifiedUser,
                                     contentDescription = null,
-                                    tint = if (isTrustedAdmin) VioletPrimary else CyanAccent,
+                                    tint = if (isTrustedAdmin) neu.accent else neu.accentCyan,
                                     modifier = Modifier.size(14.dp)
                                 )
                                 Text(
                                     text = if (isTrustedAdmin) "ADMIN" else "LISTENER",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (isTrustedAdmin) VioletPrimary else CyanAccent
+                                    color = if (isTrustedAdmin) neu.accent else neu.accentCyan
                                 )
                             }
                         }
@@ -217,28 +234,27 @@ fun ProfileScreen(
         // Admin Panel Entry (Strictly shown to trusted admins only)
         if (isTrustedAdmin) {
             item {
-                Surface(
+                NeumorphicCard(
                     onClick = onOpenAdminDashboard,
-                    shape = RoundedCornerShape(20.dp),
-                    color = CharcoalElevated,
-                    border = BorderStroke(1.dp, VioletPrimary.copy(alpha = 0.7f)),
+                    cornerRadius = 20.dp,
+                    accentBorder = neu.accent.copy(alpha = 0.65f),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .minimumInteractiveComponentSize()
                         .testTag("open_admin_dashboard_button")
                 ) {
                     Row(
                         modifier = Modifier
-                            .background(ResonanceGradients.MiniPlayerGlass)
-                            .padding(18.dp),
+                            .fillMaxWidth()
+                            .background(ResonanceGradients.adaptiveMiniPlayer())
+                            .padding(cardPad),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Icon(Icons.Filled.AdminPanelSettings, contentDescription = null, tint = VioletPrimary, modifier = Modifier.size(28.dp))
+                            Icon(Icons.Filled.AdminPanelSettings, contentDescription = null, tint = neu.accent, modifier = Modifier.size(28.dp))
                             Column {
-                                Text("Admin Music Studio", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                                Text("Manage Drive audio, covers, albums, artists & lyrics", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                                Text("Admin Music Studio", style = MaterialTheme.typography.titleMedium, color = neu.textPrimary)
+                                Text("Upload tracks & song groups, albums, artists & playlists", style = MaterialTheme.typography.bodyMedium, color = neu.textSecondary)
                             }
                         }
                     }
@@ -246,88 +262,67 @@ fun ProfileScreen(
             }
         }
 
-        // FEATURE 1: Appearance & Theme Mode Selector
-        item {
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = CharcoalSurface,
-                border = BorderStroke(1.dp, GlassBorder),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Filled.Palette, contentDescription = null, tint = VioletPrimary)
-                        Text("Appearance & Theme", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                    }
-                    Text(
-                        text = "Customize the visual appearance of the streaming studio.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = TextSecondary
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        listOf(
-                            Triple("DARK", "Dark (Obsidian)", Icons.Filled.DarkMode),
-                            Triple("LIGHT", "Light (Dawn)", Icons.Filled.LightMode),
-                            Triple("SYSTEM", "System Auto", Icons.Filled.BrightnessAuto)
-                        ).forEach { (mode, label, icon) ->
-                            val selected = appSettings.themeMode.equals(mode, ignoreCase = true)
-                            FilterChip(
-                                selected = selected,
-                                onClick = { onUpdateThemeMode(mode) },
-                                label = { Text(label) },
-                                leadingIcon = {
-                                    Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
-                                },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = VioletPrimary.copy(alpha = 0.22f),
-                                    selectedLabelColor = VioletPrimary,
-                                    selectedLeadingIconColor = VioletPrimary
-                                ),
-                                modifier = Modifier.weight(1f).testTag("theme_chip_${mode.lowercase()}")
-                            )
-                        }
-                    }
-                }
-            }
+        // Daily Streak & Trophy Achievements Card
+        item(key = "profile_streak_item") {
+            ProfileStreakAndAchievementsCard(
+                stats = listeningStats,
+                playlistsCount = playlistsCount,
+                favouritesCount = favouritesCount,
+                onViewAllBadges = onOpenStreakSheet
+            )
         }
 
-        // FEATURE 2: Audio Quality Selector
+        // Appearance & Theme Mode Selector
         item {
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = CharcoalSurface,
-                border = BorderStroke(1.dp, GlassBorder),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            NeumorphicCard(cornerRadius = 20.dp, modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(cardPad), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Filled.HighQuality, contentDescription = null, tint = VioletPrimary)
-                        Text("Streaming Audio Quality", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                        Icon(Icons.Filled.Palette, contentDescription = null, tint = neu.accent)
+                        Text("Appearance & Theme", style = MaterialTheme.typography.titleMedium, color = neu.textPrimary)
                     }
                     Text(
-                        text = "Selects separate encoded Drive audio files per quality tier.",
+                        text = "Switch seamlessly between Obsidian Dark and Dawn Light Neumorphic studio themes.",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = TextSecondary
+                        color = neu.textSecondary
                     )
-                    AudioQuality.entries.forEach { quality ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onSelectAudioQuality(quality) }
-                                .padding(vertical = 4.dp)
-                                .testTag("quality_option_${quality.raw.lowercase()}"),
-                            verticalAlignment = Alignment.CenterVertically
+                    val themeItems = listOf(
+                        Triple("DARK", "Dark", Icons.Filled.DarkMode),
+                        Triple("LIGHT", "Light", Icons.Filled.LightMode),
+                        Triple("SYSTEM", "Auto", Icons.Filled.BrightnessAuto)
+                    )
+                    if (wrapChipRows) {
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            RadioButton(
-                                selected = currentQuality == quality,
-                                onClick = { onSelectAudioQuality(quality) }
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(quality.label, style = MaterialTheme.typography.bodyLarge, color = TextPrimary)
-                                Text(quality.bitrateLabel, style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                            themeItems.forEach { (mode, label, icon) ->
+                                val selected = appSettings.themeMode.equals(mode, ignoreCase = true)
+                                NeumorphicChip(
+                                    label = label,
+                                    selected = selected,
+                                    onClick = { onUpdateThemeMode(mode) },
+                                    leadingIcon = { Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                    modifier = Modifier.testTag("theme_chip_${mode.lowercase()}")
+                                )
+                            }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            themeItems.forEach { (mode, label, icon) ->
+                                val selected = appSettings.themeMode.equals(mode, ignoreCase = true)
+                                NeumorphicChip(
+                                    label = label,
+                                    selected = selected,
+                                    onClick = { onUpdateThemeMode(mode) },
+                                    leadingIcon = { Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("theme_chip_${mode.lowercase()}")
+                                )
                             }
                         }
                     }
@@ -335,144 +330,118 @@ fun ProfileScreen(
             }
         }
 
-        // FEATURE 3: Audio Transitions & Gapless Crossfade
+        // Synchronized Lyrics Text Size Preference
         item {
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = CharcoalSurface,
-                border = BorderStroke(1.dp, GlassBorder),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            NeumorphicCard(cornerRadius = 20.dp, modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(cardPad), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Filled.GraphicEq, contentDescription = null, tint = CyanAccent)
-                        Text("Track Transitions & Crossfade", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                    }
-                    Text(
-                        text = "Smoothly blends outgoing and incoming compositions.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = TextSecondary
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        listOf(
-                            0 to "Gapless (0s)",
-                            2 to "2s Fade",
-                            4 to "4s Fade",
-                            6 to "6s Fade"
-                        ).forEach { (secs, label) ->
-                            val selected = appSettings.crossfadeSeconds == secs
-                            FilterChip(
-                                selected = selected,
-                                onClick = { onUpdateCrossfade(secs) },
-                                label = { Text(label) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = CyanAccent.copy(alpha = 0.22f),
-                                    selectedLabelColor = CyanAccent
-                                ),
-                                modifier = Modifier.weight(1f).testTag("crossfade_chip_${secs}s")
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // FEATURE 4: Synchronized Lyrics Text Size Preference
-        item {
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = CharcoalSurface,
-                border = BorderStroke(1.dp, GlassBorder),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Filled.FormatSize, contentDescription = null, tint = VioletPrimary)
-                        Text("Synchronized Lyrics Font Scale", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                        Icon(Icons.Filled.FormatSize, contentDescription = null, tint = neu.accent)
+                        Text("Synchronized Lyrics Font Scale", style = MaterialTheme.typography.titleMedium, color = neu.textPrimary)
                     }
                     Text(
                         text = "Adjust default text sizing inside the full-screen synchronized lyrics overlay.",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = TextSecondary
+                        color = neu.textSecondary
                     )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        listOf(
-                            "SMALL" to "Compact (22sp)",
-                            "MEDIUM" to "Standard (26sp)",
-                            "LARGE" to "Large (32sp)"
-                        ).forEach { (size, label) ->
-                            val selected = appSettings.lyricsFontSize.equals(size, ignoreCase = true)
-                            FilterChip(
-                                selected = selected,
-                                onClick = { onUpdateLyricsFontSize(size) },
-                                label = { Text(label) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = VioletPrimary.copy(alpha = 0.22f),
-                                    selectedLabelColor = VioletPrimary
-                                ),
-                                modifier = Modifier.weight(1f).testTag("lyrics_size_chip_${size.lowercase()}")
-                            )
+                    val lyricSizes = listOf(
+                        "SMALL" to "Compact",
+                        "MEDIUM" to "Standard",
+                        "LARGE" to "Large"
+                    )
+                    if (wrapChipRows) {
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            lyricSizes.forEach { (size, label) ->
+                                val selected = appSettings.lyricsFontSize.equals(size, ignoreCase = true)
+                                NeumorphicChip(
+                                    label = label,
+                                    selected = selected,
+                                    onClick = { onUpdateLyricsFontSize(size) },
+                                    modifier = Modifier.testTag("lyrics_size_chip_${size.lowercase()}")
+                                )
+                            }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            lyricSizes.forEach { (size, label) ->
+                                val selected = appSettings.lyricsFontSize.equals(size, ignoreCase = true)
+                                NeumorphicChip(
+                                    label = label,
+                                    selected = selected,
+                                    onClick = { onUpdateLyricsFontSize(size) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("lyrics_size_chip_${size.lowercase()}")
+                                )
+                            }
                         }
                     }
                 }
             }
         }
 
-        // FEATURE 5: Default Sleep Timer Preset
+        // Default Sleep Timer Preset
         item {
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = CharcoalSurface,
-                border = BorderStroke(1.dp, GlassBorder),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            NeumorphicCard(cornerRadius = 20.dp, modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(cardPad), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(Icons.Filled.Timer, contentDescription = null, tint = ElectricBlue)
-                        Text("Default Sleep Timer Preset", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                        Text("Default Sleep Timer Preset", style = MaterialTheme.typography.titleMedium, color = neu.textPrimary)
                     }
                     Text(
                         text = "One-tap bedtime shutdown preset when playing music at night.",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = TextSecondary
+                        color = neu.textSecondary
                     )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        listOf(15, 30, 45, 60).forEach { mins ->
-                            val selected = appSettings.defaultSleepTimerMinutes == mins
-                            FilterChip(
-                                selected = selected,
-                                onClick = { onUpdateDefaultSleepTimer(mins) },
-                                label = { Text("${mins}m") },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = ElectricBlue.copy(alpha = 0.22f),
-                                    selectedLabelColor = ElectricBlue
-                                ),
-                                modifier = Modifier.weight(1f).testTag("sleep_timer_chip_${mins}m")
-                            )
+                    val timerOptions = listOf(15, 30, 45, 60)
+                    if (wrapChipRows) {
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            timerOptions.forEach { mins ->
+                                val selected = appSettings.defaultSleepTimerMinutes == mins
+                                NeumorphicChip(
+                                    label = "${mins}m",
+                                    selected = selected,
+                                    onClick = { onUpdateDefaultSleepTimer(mins) },
+                                    modifier = Modifier.testTag("sleep_timer_chip_${mins}m")
+                                )
+                            }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            timerOptions.forEach { mins ->
+                                val selected = appSettings.defaultSleepTimerMinutes == mins
+                                NeumorphicChip(
+                                    label = "${mins}m",
+                                    selected = selected,
+                                    onClick = { onUpdateDefaultSleepTimer(mins) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("sleep_timer_chip_${mins}m")
+                                )
+                            }
                         }
                     }
                 }
             }
         }
 
-        // FEATURE 6: Data Saver & Content Safety Switches
+        // Data Saver & Content Safety Switches
         item {
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = CharcoalSurface,
-                border = BorderStroke(1.dp, GlassBorder),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            NeumorphicCard(cornerRadius = 20.dp, modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(cardPad), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -481,12 +450,12 @@ fun ProfileScreen(
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f).padding(end = 8.dp)
                         ) {
-                            Icon(Icons.Filled.DataUsage, contentDescription = null, tint = CyanAccent)
+                            Icon(Icons.Filled.DataUsage, contentDescription = null, tint = neu.accentCyan)
                             Column {
-                                Text("Cellular Data Saver", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                                Text("Reduces stream bandwidth while using mobile data", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                                Text("Cellular Data Saver", style = MaterialTheme.typography.titleMedium, color = neu.textPrimary)
+                                Text("Reduces stream bandwidth while using mobile data", style = MaterialTheme.typography.bodyMedium, color = neu.textSecondary)
                             }
                         }
                         Switch(
@@ -504,12 +473,12 @@ fun ProfileScreen(
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f).padding(end = 8.dp)
                         ) {
                             Icon(Icons.Filled.Explicit, contentDescription = null, tint = AmberWarning)
                             Column {
-                                Text("Explicit Content Filter", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                                Text("Hide compositions tagged with explicit language", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                                Text("Explicit Content Filter", style = MaterialTheme.typography.titleMedium, color = neu.textPrimary)
+                                Text("Hide compositions tagged with explicit language", style = MaterialTheme.typography.bodyMedium, color = neu.textSecondary)
                             }
                         }
                         Switch(
@@ -522,18 +491,14 @@ fun ProfileScreen(
             }
         }
 
-        // FEATURE 7: Equalizer & Release Notifications
+        // Equalizer & Release Notifications
         item {
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = CharcoalSurface,
-                border = BorderStroke(1.dp, GlassBorder),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            NeumorphicCard(cornerRadius = 20.dp, modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(cardPad), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
                             .clickable(onClick = onOpenEqualizer)
                             .padding(vertical = 4.dp)
                             .testTag("profile_equalizer_button"),
@@ -541,13 +506,15 @@ fun ProfileScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Icon(Icons.Filled.GraphicEq, contentDescription = null, tint = CyanAccent)
+                            Icon(Icons.Filled.GraphicEq, contentDescription = null, tint = neu.accentCyan)
                             Column {
-                                Text("Studio Audio Equalizer", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                                Text("Bass boost, treble & presets", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                                Text("Studio Audio Equalizer", style = MaterialTheme.typography.titleMedium, color = neu.textPrimary)
+                                Text("Bass boost, treble & presets", style = MaterialTheme.typography.bodyMedium, color = neu.textSecondary)
                             }
                         }
                     }
+
+                    HorizontalDivider(color = neu.borderHighlight)
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -557,12 +524,12 @@ fun ProfileScreen(
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f).padding(end = 8.dp)
                         ) {
-                            Icon(Icons.Filled.NotificationsActive, contentDescription = null, tint = VioletPrimary)
+                            Icon(Icons.Filled.NotificationsActive, contentDescription = null, tint = neu.accent)
                             Column {
-                                Text("New Release Notifications", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                                Text("Alerts for new songs, albums & playlists", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                                Text("New Release Notifications", style = MaterialTheme.typography.titleMedium, color = neu.textPrimary)
+                                Text("Instant alerts for new songs, groups & offline downloads", style = MaterialTheme.typography.bodyMedium, color = neu.textSecondary)
                             }
                         }
                         Switch(
@@ -579,79 +546,133 @@ fun ProfileScreen(
                             modifier = Modifier.testTag("notifications_switch")
                         )
                     }
+
+                    NeumorphicButton(
+                        onClick = {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                !ReleaseNotificationHelper.hasNotificationPermission(context)
+                            ) {
+                                testNotifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            } else {
+                                ReleaseNotificationHelper.sendTestNotification(context)
+                                Toast.makeText(context, "Test release notification sent!", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        isAccent = false,
+                        cornerRadius = 14.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("send_test_notification_button")
+                    ) {
+                        Icon(Icons.Filled.NotificationsActive, contentDescription = null, tint = neu.accent, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Send Test Release Alert", style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
             }
         }
 
-        // FEATURE 8: Cache Manager & Data Backup
+        // Cache Manager & Data Backup
         item {
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = CharcoalSurface,
-                border = BorderStroke(1.dp, GlassBorder),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            NeumorphicCard(cornerRadius = 20.dp, modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(cardPad), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Filled.DeleteSweep, contentDescription = null, tint = VioletPrimary)
-                        Text("Storage & Data Backup", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                        Icon(Icons.Filled.DeleteSweep, contentDescription = null, tint = neu.accent)
+                        Text("Storage & Data Backup", style = MaterialTheme.typography.titleMedium, color = neu.textPrimary)
                     }
                     Text(
                         text = "Manage cached album covers, offline buffer, or export your personal library backup.",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = TextSecondary
+                        color = neu.textSecondary
                     )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        OutlinedButton(
-                            onClick = {
-                                onClearCache()
-                                Toast.makeText(context, "App audio and image cache cleared.", Toast.LENGTH_SHORT).show()
-                            },
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.weight(1f).testTag("clear_cache_button")
-                        ) {
-                            Icon(Icons.Filled.DeleteSweep, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Clear Cache")
-                        }
+                    if (wrapChipRows) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            NeumorphicButton(
+                                onClick = {
+                                    onClearCache()
+                                    Toast.makeText(context, "App audio and image cache cleared.", Toast.LENGTH_SHORT).show()
+                                },
+                                isAccent = false,
+                                cornerRadius = 14.dp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("clear_cache_button")
+                            ) {
+                                Icon(Icons.Filled.DeleteSweep, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Clear Cache", style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
 
-                        OutlinedButton(
-                            onClick = {
-                                onExportBackup()
-                                Toast.makeText(context, "Library backup copied to clipboard.", Toast.LENGTH_SHORT).show()
-                            },
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.weight(1f).testTag("export_backup_button")
+                            NeumorphicButton(
+                                onClick = {
+                                    onExportBackup()
+                                    Toast.makeText(context, "Library backup copied to clipboard.", Toast.LENGTH_SHORT).show()
+                                },
+                                isAccent = false,
+                                cornerRadius = 14.dp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("export_backup_button")
+                            ) {
+                                Icon(Icons.Filled.Backup, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Export Backup", style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Icon(Icons.Filled.Backup, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Export Backup")
+                            NeumorphicButton(
+                                onClick = {
+                                    onClearCache()
+                                    Toast.makeText(context, "App audio and image cache cleared.", Toast.LENGTH_SHORT).show()
+                                },
+                                isAccent = false,
+                                cornerRadius = 14.dp,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("clear_cache_button")
+                            ) {
+                                Icon(Icons.Filled.DeleteSweep, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Clear Cache", style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+
+                            NeumorphicButton(
+                                onClick = {
+                                    onExportBackup()
+                                    Toast.makeText(context, "Library backup copied to clipboard.", Toast.LENGTH_SHORT).show()
+                                },
+                                isAccent = false,
+                                cornerRadius = 14.dp,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("export_backup_button")
+                            ) {
+                                Icon(Icons.Filled.Backup, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Export Backup", style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
                         }
                     }
                 }
             }
         }
 
-        // FEATURE 9: About Resonance Studio & Architecture Info
+        // About Resonance Studio
         item {
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = CharcoalSurface,
-                border = BorderStroke(1.dp, GlassBorder),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            NeumorphicCard(cornerRadius = 20.dp, modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(cardPad), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(Icons.Filled.Info, contentDescription = null, tint = ElectricBlue)
-                        Text("About Resonance Studio", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                        Text("About Resonance Studio", style = MaterialTheme.typography.titleMedium, color = neu.textPrimary)
                     }
                     Text(
-                        text = "Version 1.2.0 • Media3 ExoPlayer Engine\nGoogle Drive MP3 Streaming with Cloud Firestore Sync\nSynchronized LRC Karaoke Lyrics Engine",
+                        text = "Version 1.3.0 • Media3 ExoPlayer Engine\nGoogle Drive MP3 Streaming with Cloud Firestore Sync\nNeumorphic Soft-UI & Synchronized LRC Lyrics Engine",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = TextSecondary
+                        color = neu.textSecondary
                     )
                 }
             }
@@ -660,30 +681,26 @@ fun ProfileScreen(
         // Sign In / Sign Out Button
         item {
             if (firebaseUser == null) {
-                Button(
+                NeumorphicButton(
                     onClick = {
                         val activity = context as? Activity
                         if (activity != null) {
                             onSignInClick(activity)
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = VioletPrimary,
-                        contentColor = ObsidianBlack
-                    ),
-                    shape = RoundedCornerShape(16.dp),
+                    isAccent = true,
+                    cornerRadius = 16.dp,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(52.dp)
                         .testTag("profile_sign_in_button")
                 ) {
-                    Text("Sign in with Google", style = MaterialTheme.typography.labelLarge)
+                    Text("Sign in with Google", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                 }
             } else {
                 Button(
                     onClick = onSignOut,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = RoseFavourite.copy(alpha = 0.2f),
+                        containerColor = RoseFavourite.copy(alpha = 0.16f),
                         contentColor = RoseFavourite
                     ),
                     border = BorderStroke(1.dp, RoseFavourite.copy(alpha = 0.5f)),

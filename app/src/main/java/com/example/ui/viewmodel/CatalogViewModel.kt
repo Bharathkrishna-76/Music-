@@ -21,7 +21,10 @@ import com.example.domain.model.PlayHistoryEntry
 import com.example.domain.model.Song
 import com.example.domain.model.SongSortOption
 import com.example.domain.model.UiState
+import com.example.domain.model.UserListeningStats
 import com.example.domain.model.UserPlaylist
+import com.example.domain.streak.StreakAchievementEngine
+import com.example.domain.streak.StreakCelebration
 import com.example.service.OfflineDownloadManager
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentSnapshot
@@ -79,6 +82,10 @@ class CatalogViewModel(
 
     private val _actionMessage = MutableStateFlow<String?>(null)
     val actionMessage: StateFlow<String?> = _actionMessage.asStateFlow()
+
+    private val _localListeningStats = MutableStateFlow(UserListeningStats(userId = currentUserId))
+    private val _achievementCelebration = MutableStateFlow<StreakCelebration?>(null)
+    val achievementCelebration: StateFlow<StreakCelebration?> = _achievementCelebration.asStateFlow()
 
     private val songsFlow = catalogRepository.observePublishedSongs(100L)
         .onEach { songs ->
@@ -208,6 +215,32 @@ class CatalogViewModel(
         .catch { emit(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
+    val listeningStats: StateFlow<UserListeningStats> = combine(
+        libraryRepository.observeListeningStats(currentUserId).catch { emit(null) },
+        _localListeningStats
+    ) { remote, local ->
+        if (remote == null) {
+            local
+        } else {
+            val useRemote = remote.totalListenMs > local.totalListenMs ||
+                remote.totalSongsPlayed > local.totalSongsPlayed ||
+                remote.unlockedBadges.size > local.unlockedBadges.size ||
+                (local.totalListenMs == 0L && local.totalSongsPlayed == 0 && remote.currentStreak > 0)
+            if (useRemote) {
+                remote.copy(
+                    unlockedBadges = (remote.unlockedBadges + local.unlockedBadges).distinct(),
+                    activeDays = (remote.activeDays + local.activeDays).distinct().sorted().takeLast(30)
+                )
+            } else {
+                local.copy(
+                    unlockedBadges = (remote.unlockedBadges + local.unlockedBadges).distinct(),
+                    activeDays = (remote.activeDays + local.activeDays).distinct().sorted().takeLast(30),
+                    longestStreak = maxOf(remote.longestStreak, local.longestStreak)
+                )
+            }
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UserListeningStats(userId = currentUserId))
+
     fun setSearchQuery(query: String) {
         _searchQuery.value = query
     }
@@ -240,6 +273,7 @@ class CatalogViewModel(
 
     fun toggleFavourite(songId: String) {
         val isFav = favouriteIds.value.contains(songId)
+        val expectedFavCount = if (isFav) (favouriteIds.value.size - 1).coerceAtLeast(0) else favouriteIds.value.size + 1
         viewModelScope.launch {
             if (isFav) {
                 runCatching { favouriteDao.delete(songId) }
@@ -250,64 +284,102 @@ class CatalogViewModel(
                 runCatching { libraryRepository.toggleFavourite(songId, isFav) }
                     .onFailure { _actionMessage.value = "Could not sync favourites." }
             }
+            if (!isFav) {
+                syncMilestoneBadges(playlistsCount = userPlaylists.value.size, favouritesCount = expectedFavCount)
+            }
         }
     }
 
     fun createPlaylist(name: String) {
-        if (name.isBlank()) return
+        val cleanName = name.trim()
+        if (cleanName.isBlank()) return
+        val expectedPlaylistCount = userPlaylists.value.size + 1
         viewModelScope.launch {
-            val playlistId = "playlist_${System.currentTimeMillis()}"
+            val resolvedId = if (!currentUserId.startsWith("guest")) {
+                runCatching { libraryRepository.createPlaylist(cleanName) }
+                    .getOrElse { "playlist_${System.currentTimeMillis()}" }
+            } else {
+                "playlist_${System.currentTimeMillis()}"
+            }
             runCatching {
                 localPlaylistDao.upsert(
                     LocalPlaylistEntity(
-                        playlistId = playlistId,
-                        name = name.trim(),
+                        playlistId = resolvedId,
+                        name = cleanName,
                         coverImageUrl = "",
                         songIdsCsv = "",
                         createdAtMs = System.currentTimeMillis()
                     )
                 )
             }.onSuccess {
-                _actionMessage.value = "Playlist \"$name\" created."
-            }
-            if (!currentUserId.startsWith("guest")) {
-                runCatching { libraryRepository.createPlaylist(name) }
+                _actionMessage.value = "Playlist \"$cleanName\" created."
+                syncMilestoneBadges(playlistsCount = expectedPlaylistCount, favouritesCount = favouriteIds.value.size)
             }
         }
     }
 
     fun createPlaylistAndAddSong(name: String, songId: String) {
-        if (name.isBlank()) return
+        val cleanName = name.trim()
+        if (cleanName.isBlank()) return
         viewModelScope.launch {
-            val playlistId = "playlist_${System.currentTimeMillis()}"
+            val resolvedId = if (!currentUserId.startsWith("guest")) {
+                runCatching {
+                    val id = libraryRepository.createPlaylist(cleanName)
+                    libraryRepository.addSongToPlaylist(
+                        UserPlaylist(id = id, userId = currentUserId, name = cleanName, songIds = emptyList()),
+                        songId
+                    )
+                    id
+                }.getOrElse { "playlist_${System.currentTimeMillis()}" }
+            } else {
+                "playlist_${System.currentTimeMillis()}"
+            }
             runCatching {
                 localPlaylistDao.upsert(
                     LocalPlaylistEntity(
-                        playlistId = playlistId,
-                        name = name.trim(),
+                        playlistId = resolvedId,
+                        name = cleanName,
                         coverImageUrl = "",
                         songIdsCsv = songId,
                         createdAtMs = System.currentTimeMillis()
                     )
                 )
             }.onSuccess {
-                _actionMessage.value = "Added to \"$name\"."
-            }
-            if (!currentUserId.startsWith("guest")) {
-                runCatching {
-                    val id = libraryRepository.createPlaylist(name)
-                    libraryRepository.addSongToPlaylist(
-                        UserPlaylist(id = id, userId = currentUserId, name = name, songIds = emptyList()),
-                        songId
-                    )
-                }
+                _actionMessage.value = "Added to \"$cleanName\"."
             }
         }
     }
 
-    fun addSongToPlaylist(playlist: UserPlaylist, songId: String) {
+    fun renamePlaylist(playlist: UserPlaylist, newName: String) {
+        val cleanName = newName.trim()
+        if (cleanName.isBlank()) return
         viewModelScope.launch {
-            val updatedIds = (playlist.songIds + songId).distinct()
+            runCatching {
+                localPlaylistDao.upsert(
+                    LocalPlaylistEntity(
+                        playlistId = playlist.id,
+                        name = cleanName,
+                        coverImageUrl = playlist.coverImageUrl,
+                        songIdsCsv = playlist.songIds.joinToString(","),
+                        createdAtMs = System.currentTimeMillis()
+                    )
+                )
+            }
+            if (!currentUserId.startsWith("guest")) {
+                runCatching { libraryRepository.renamePlaylist(playlist.id, cleanName) }
+            }
+            _actionMessage.value = "Renamed playlist to \"$cleanName\"."
+        }
+    }
+
+    fun addSongToPlaylist(playlist: UserPlaylist, songId: String) {
+        addSongsToPlaylist(playlist, listOf(songId))
+    }
+
+    fun addSongsToPlaylist(playlist: UserPlaylist, songIds: List<String>) {
+        if (songIds.isEmpty()) return
+        viewModelScope.launch {
+            val updatedIds = (playlist.songIds + songIds).distinct()
             runCatching {
                 localPlaylistDao.upsert(
                     LocalPlaylistEntity(
@@ -319,10 +391,15 @@ class CatalogViewModel(
                     )
                 )
             }.onSuccess {
-                _actionMessage.value = "Added to ${playlist.name}."
+                val addedCount = (updatedIds.size - playlist.songIds.size).coerceAtLeast(1)
+                _actionMessage.value = if (addedCount == 1) {
+                    "Added to ${playlist.name}."
+                } else {
+                    "Added $addedCount tracks to ${playlist.name}."
+                }
             }
             if (!currentUserId.startsWith("guest")) {
-                runCatching { libraryRepository.addSongToPlaylist(playlist, songId) }
+                runCatching { libraryRepository.addSongsToPlaylist(playlist, songIds) }
             }
         }
     }
@@ -406,6 +483,88 @@ class CatalogViewModel(
 
     fun clearActionMessage() {
         _actionMessage.value = null
+    }
+
+    fun recordListeningActivity(
+        addedListenMs: Long,
+        isNewSongPlay: Boolean,
+        displayName: String = ""
+    ) {
+        val current = listeningStats.value
+        val result = StreakAchievementEngine.computeUpdate(
+            existing = current,
+            userId = currentUserId,
+            displayName = displayName,
+            addedListenMs = addedListenMs,
+            isNewSongPlay = isNewSongPlay,
+            playlistsCount = userPlaylists.value.size,
+            favouritesCount = favouriteIds.value.size
+        )
+        _localListeningStats.value = result.updatedStats
+
+        val firstNewBadge = result.newlyUnlockedBadges.firstOrNull()
+        if (firstNewBadge != null) {
+            _achievementCelebration.value = StreakCelebration(
+                title = "Achievement Unlocked!",
+                subtitle = "${firstNewBadge.title} — ${firstNewBadge.description}",
+                streakDays = result.updatedStats.currentStreak,
+                badge = firstNewBadge
+            )
+        } else if (result.streakIncreasedToday) {
+            val streak = result.updatedStats.currentStreak
+            _achievementCelebration.value = StreakCelebration(
+                title = if (streak == 1) "Daily Streak Started!" else "$streak-Day Streak Alive!",
+                subtitle = if (streak == 1) {
+                    "Come back tomorrow to keep your listening flame glowing."
+                } else {
+                    "You've listened $streak days in a row. Keep the rhythm going!"
+                },
+                streakDays = streak,
+                badge = null
+            )
+        }
+
+        if (!currentUserId.startsWith("guest")) {
+            viewModelScope.launch {
+                runCatching { libraryRepository.saveListeningStats(result.updatedStats) }
+            }
+        }
+    }
+
+    private fun syncMilestoneBadges(playlistsCount: Int, favouritesCount: Int) {
+        val current = listeningStats.value
+        val previouslyUnlocked = current.unlockedBadges.toSet()
+        val evaluated = StreakAchievementEngine.evaluateAchievements(
+            stats = current,
+            playlistsCount = playlistsCount,
+            favouritesCount = favouritesCount
+        )
+        val newlyUnlocked = evaluated
+            .filter { it.isUnlocked && !previouslyUnlocked.contains(it.definition.id) }
+            .map { it.definition }
+        if (newlyUnlocked.isEmpty()) return
+
+        val updated = current.copy(
+            userId = currentUserId,
+            unlockedBadges = (previouslyUnlocked + newlyUnlocked.map { it.id }).distinct().take(50)
+        )
+        _localListeningStats.value = updated
+        val badge = newlyUnlocked.first()
+        _achievementCelebration.value = StreakCelebration(
+            title = "Achievement Unlocked!",
+            subtitle = "${badge.title} — ${badge.description}",
+            streakDays = StreakAchievementEngine.effectiveCurrentStreak(updated),
+            badge = badge
+        )
+        if (!currentUserId.startsWith("guest")) {
+            viewModelScope.launch {
+                runCatching { libraryRepository.saveListeningStats(updated) }
+            }
+        }
+    }
+
+    fun dismissAchievementCelebration() {
+        _achievementCelebration.value = null
     }
 
     fun filterAndSortSongs(songs: List<Song>): List<Song> {

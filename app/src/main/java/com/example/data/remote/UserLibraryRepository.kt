@@ -6,7 +6,9 @@ import com.example.domain.model.AudioQuality
 import com.example.domain.model.FavouritesDoc
 import com.example.domain.model.PlayHistoryEntry
 import com.example.domain.model.Song
+import com.example.domain.model.UserListeningStats
 import com.example.domain.model.UserPlaylist
+import com.example.domain.streak.StreakAchievementEngine
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
@@ -157,6 +159,48 @@ class UserLibraryRepository(
         }
     }
 
+    suspend fun addSongsToPlaylist(playlist: UserPlaylist, newSongIds: List<String>) {
+        requireUserId()
+        require(playlist.id.isNotBlank())
+        if (newSongIds.isEmpty()) return
+        val docRef = db.collection("playlists").document(playlist.id)
+        val updatedIds = (playlist.songIds + newSongIds).distinct().take(500)
+        try {
+            docRef.update(
+                mapOf(
+                    "songIds" to updatedIds,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+            throw e
+        }
+    }
+
+    suspend fun renamePlaylist(playlistId: String, newName: String) {
+        requireUserId()
+        require(playlistId.isNotBlank())
+        val trimmed = newName.trim().take(100)
+        require(trimmed.isNotEmpty())
+        val docRef = db.collection("playlists").document(playlistId)
+        try {
+            docRef.update(
+                mapOf(
+                    "name" to trimmed,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+            throw e
+        }
+    }
+
     suspend fun deletePlaylist(playlistId: String) {
         requireUserId()
         val docRef = db.collection("playlists").document(playlistId)
@@ -189,13 +233,14 @@ class UserLibraryRepository(
 
     suspend fun recordPlayHistory(song: Song, positionMs: Long) {
         val uid = requireUserId()
+        if (song.id.isBlank() || song.id.startsWith("preview_")) return
         val docId = "${uid}_${song.id}".take(128)
         val docRef = db.collection("playHistory").document(docId)
         val payload = mapOf(
             "userId" to uid,
             "songId" to song.id,
-            "songTitle" to song.title.take(150),
-            "artistName" to song.artistName.take(120),
+            "songTitle" to song.title.ifBlank { "Original Track" }.take(150),
+            "artistName" to song.artistName.ifBlank { "Resonance Artist" }.take(120),
             "coverImageUrl" to song.coverImageUrl.take(1000),
             "lastPlayedAt" to FieldValue.serverTimestamp(),
             "lastPositionMs" to positionMs.coerceAtLeast(0L)
@@ -230,23 +275,78 @@ class UserLibraryRepository(
     }
 
     /**
-     * Records an append-only playEvent in Firestore. Trusted backend Cloud Functions
-     * process this event to update songs.playCount / trending windows safely.
+     * Records an append-only playEvent in Firestore with optional watch-time & display metadata
+     * for Admin Analytics dashboards (daily watch time, trending songs, live listener activity).
      */
-    suspend fun recordPlayEvent(songId: String) {
+    suspend fun recordPlayEvent(
+        songId: String,
+        durationMs: Long = 0L,
+        songTitle: String = "",
+        artistName: String = "",
+        userDisplayName: String = ""
+    ) {
         val uid = requireUserId()
+        if (songId.isBlank() || songId.startsWith("preview_")) return
         val docRef = db.collection("playEvents").document()
-        val payload = mapOf(
-            "userId" to uid,
-            "songId" to songId,
-            "playedAt" to FieldValue.serverTimestamp()
-        )
+        val payload = buildMap<String, Any> {
+            put("userId", uid)
+            put("songId", songId)
+            put("playedAt", FieldValue.serverTimestamp())
+            put("durationMs", durationMs.coerceIn(0L, 86_400_000L))
+            put("dayKey", StreakAchievementEngine.dateKeyForMillis())
+            if (songTitle.isNotBlank()) put("songTitle", songTitle.trim().take(150))
+            if (artistName.isNotBlank()) put("artistName", artistName.trim().take(120))
+            if (userDisplayName.isNotBlank()) put("userDisplayName", userDisplayName.trim().take(100))
+        }
         try {
             docRef.set(payload).await()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, docRef.path)
+        }
+    }
+
+    fun observeListeningStats(userId: String): Flow<UserListeningStats?> {
+        val path = "listeningStats/$userId"
+        return db.collection("listeningStats").document(userId)
+            .snapshots()
+            .map { snapshot ->
+                if (!snapshot.exists()) null
+                else snapshot.toObject(
+                    UserListeningStats::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )
+            }
+            .catch { error ->
+                logFlowError(error, OperationType.GET, path, userId)
+                throw error
+            }
+    }
+
+    suspend fun saveListeningStats(stats: UserListeningStats) {
+        val uid = requireUserId()
+        val docRef = db.collection("listeningStats").document(uid)
+        val payload = mapOf(
+            "userId" to uid,
+            "displayName" to stats.displayName.trim().take(100),
+            "currentStreak" to stats.currentStreak.coerceIn(0, 10_000),
+            "longestStreak" to stats.longestStreak.coerceIn(0, 10_000),
+            "lastActiveDate" to stats.lastActiveDate.take(16),
+            "totalListenMs" to stats.totalListenMs.coerceIn(0L, 900_000_000_000L),
+            "todayListenMs" to stats.todayListenMs.coerceIn(0L, 86_400_000L),
+            "todayDate" to stats.todayDate.take(16),
+            "totalSongsPlayed" to stats.totalSongsPlayed.coerceIn(0, 10_000_000),
+            "activeDays" to stats.activeDays.distinct().takeLast(30),
+            "unlockedBadges" to stats.unlockedBadges.distinct().take(50),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        try {
+            docRef.set(payload).await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docRef.path)
         }
     }
 

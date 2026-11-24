@@ -1,6 +1,5 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -19,6 +18,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -28,21 +29,25 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.Album
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.WifiOff
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -54,6 +59,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
@@ -63,25 +69,27 @@ import com.example.domain.model.FeaturedPlaylist
 import com.example.domain.model.PlayHistoryEntry
 import com.example.domain.model.Song
 import com.example.domain.model.UiState
+import com.example.domain.model.UserListeningStats
 import com.example.domain.model.UserProfile
+import androidx.compose.foundation.lazy.itemsIndexed
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.HomeDailyStreakCard
+import com.example.ui.components.LocalResponsiveWindowInfo
 import com.example.ui.components.MediaArtworkCard
+import com.example.ui.components.NeumorphicCard
+import com.example.ui.components.NeumorphicChip
+import com.example.ui.components.NeumorphicIconButton
+import com.example.ui.components.ResonanceArtwork
 import com.example.ui.components.ShimmerCatalogPlaceholder
 import com.example.ui.components.SongRowItem
 import com.example.ui.theme.AmberWarning
-import com.example.ui.theme.CharcoalElevated
-import com.example.ui.theme.CharcoalSurface
-import com.example.ui.theme.CyanAccent
-import com.example.ui.theme.ElectricBlue
-import com.example.ui.theme.GlassBorder
+import com.example.ui.theme.LocalNeumorphicColors
 import com.example.ui.theme.LocalReduceMotion
 import com.example.ui.theme.ObsidianBlack
-import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
-import com.example.ui.theme.VioletPrimary
 import com.example.ui.viewmodel.CatalogDashboardData
 import java.util.Calendar
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     userProfile: UserProfile?,
@@ -99,8 +107,18 @@ fun HomeScreen(
     onFeaturedPlaylistClick: (FeaturedPlaylist) -> Unit,
     onToggleFavourite: (String) -> Unit,
     onSongMoreClick: (Song) -> Unit,
-    onExploreAllClick: () -> Unit
+    onExploreAllClick: () -> Unit,
+    isTrustedAdmin: Boolean = false,
+    onOpenAdminDashboard: () -> Unit = {},
+    listeningStats: UserListeningStats = UserListeningStats(),
+    playlistsCount: Int = 0,
+    onOpenStreakSheet: () -> Unit = {}
 ) {
+    val neu = LocalNeumorphicColors.current
+    val responsive = LocalResponsiveWindowInfo.current
+    val horizPad = responsive.horizontalPadding
+    val headerIconBtnSize = if (responsive.isSmallWidth) 36.dp else 42.dp
+    val headerBtnSpacing = if (responsive.isSmallWidth) 5.dp else 8.dp
     val greeting = remember {
         when (Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) {
             in 5..11 -> "Good Morning"
@@ -110,6 +128,8 @@ fun HomeScreen(
     }
     val firstName = userProfile?.displayName?.substringBefore(" ")?.takeIf { it.isNotBlank() } ?: "Listener"
     var trendingTabIndex by remember { mutableIntStateOf(0) }
+    var showNotificationsSheet by remember { mutableStateOf(false) }
+
     val reduceMotion = LocalReduceMotion.current
     val pulseTransition = rememberInfiniteTransition(label = "new_release_dot")
     val dotScale by pulseTransition.animateFloat(
@@ -131,68 +151,84 @@ fun HomeScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                    .padding(horizontal = horizPad, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
                     Text(
                         text = greeting,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = TextSecondary
+                        color = neu.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = firstName,
-                        style = MaterialTheme.typography.headlineLarge,
-                        color = TextPrimary,
+                        style = if (responsive.isSmallWidth) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.headlineLarge,
+                        color = neu.textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(headerBtnSpacing)
                 ) {
-                    IconButton(
+                    if (isTrustedAdmin) {
+                        NeumorphicIconButton(
+                            onClick = onOpenAdminDashboard,
+                            size = headerIconBtnSize,
+                            modifier = Modifier.testTag("home_admin_studio_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.AdminPanelSettings,
+                                contentDescription = "Creator Studio",
+                                tint = neu.accent,
+                                modifier = Modifier.size(if (responsive.isSmallWidth) 18.dp else 20.dp)
+                            )
+                        }
+                    }
+                    NeumorphicIconButton(
                         onClick = onSearchClick,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("home_search_button")
+                        size = headerIconBtnSize,
+                        modifier = Modifier.testTag("home_search_button")
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Search,
                             contentDescription = "Search catalog",
-                            tint = TextPrimary
+                            tint = neu.textPrimary,
+                            modifier = Modifier.size(if (responsive.isSmallWidth) 18.dp else 20.dp)
                         )
                     }
                     Box(contentAlignment = Alignment.TopEnd) {
-                        IconButton(
-                            onClick = onExploreAllClick,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("home_notifications_button")
+                        NeumorphicIconButton(
+                            onClick = { showNotificationsSheet = true },
+                            size = headerIconBtnSize,
+                            modifier = Modifier.testTag("home_notifications_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Notifications,
-                                contentDescription = "New releases",
-                                tint = TextPrimary
+                                contentDescription = "Release alerts",
+                                tint = neu.textPrimary,
+                                modifier = Modifier.size(if (responsive.isSmallWidth) 18.dp else 20.dp)
                             )
                         }
                         Box(
                             modifier = Modifier
-                                .padding(top = 10.dp, end = 10.dp)
+                                .padding(top = 6.dp, end = 6.dp)
                                 .size(9.dp)
                                 .scale(if (reduceMotion) 1f else dotScale)
                                 .clip(CircleShape)
-                                .background(CyanAccent)
+                                .background(neu.accentCyan)
                         )
                     }
                     Surface(
                         onClick = onProfileClick,
                         shape = CircleShape,
-                        border = BorderStroke(1.5.dp, VioletPrimary),
+                        border = BorderStroke(1.5.dp, neu.accent),
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(headerIconBtnSize)
                             .testTag("home_profile_avatar")
                     ) {
                         if (!userProfile?.photoUrl.isNullOrBlank()) {
@@ -207,12 +243,12 @@ fun HomeScreen(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .background(CharcoalElevated)
+                                    .background(neu.elevated)
                             ) {
                                 Text(
                                     text = firstName.take(1).uppercase(),
                                     style = MaterialTheme.typography.titleMedium,
-                                    color = VioletPrimary
+                                    color = neu.accent
                                 )
                             }
                         }
@@ -223,13 +259,12 @@ fun HomeScreen(
 
         if (!isOnline) {
             item {
-                Surface(
-                    color = AmberWarning.copy(alpha = 0.16f),
-                    border = BorderStroke(1.dp, AmberWarning.copy(alpha = 0.5f)),
-                    shape = RoundedCornerShape(14.dp),
+                NeumorphicCard(
+                    cornerRadius = 16.dp,
+                    accentBorder = AmberWarning.copy(alpha = 0.5f),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp)
+                        .padding(horizontal = horizPad)
                 ) {
                     Row(
                         modifier = Modifier.padding(12.dp),
@@ -240,7 +275,7 @@ fun HomeScreen(
                         Text(
                             text = "Offline mode active. Downloaded tracks remain ready.",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = TextPrimary
+                            color = neu.textPrimary
                         )
                     }
                 }
@@ -267,19 +302,18 @@ fun HomeScreen(
 
                 // Featured Music Banner
                 item {
-                    Surface(
+                    NeumorphicCard(
+                        onClick = if (featuredSong != null) {
+                            { onPlaySong(featuredSong, data.songs) }
+                        } else null,
+                        cornerRadius = 24.dp,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 20.dp)
-                            .height(196.dp)
-                            .clickable(enabled = featuredSong != null) {
-                                featuredSong?.let { onPlaySong(it, data.songs) }
-                            }
-                            .testTag("featured_music_banner"),
-                        shape = RoundedCornerShape(24.dp),
-                        border = BorderStroke(1.dp, GlassBorder)
+                            .padding(horizontal = horizPad)
+                            .heightIn(min = 188.dp)
+                            .testTag("featured_music_banner")
                     ) {
-                        Box(modifier = Modifier.fillMaxSize()) {
+                        Box(modifier = Modifier.fillMaxWidth().heightIn(min = 188.dp)) {
                             if (featuredSong != null && featuredSong.coverImageUrl.isNotBlank()) {
                                 AsyncImage(
                                     model = featuredSong.coverImageUrl,
@@ -287,24 +321,24 @@ fun HomeScreen(
                                     placeholder = painterResource(id = R.drawable.img_hero_featured),
                                     error = painterResource(id = R.drawable.img_hero_featured),
                                     contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
+                                    modifier = Modifier.matchParentSize()
                                 )
                             } else {
                                 Image(
                                     painter = painterResource(id = R.drawable.img_hero_featured),
                                     contentDescription = "Featured studio showcase",
                                     contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
+                                    modifier = Modifier.matchParentSize()
                                 )
                             }
                             Box(
                                 modifier = Modifier
-                                    .fillMaxSize()
+                                    .matchParentSize()
                                     .background(
                                         Brush.horizontalGradient(
                                             listOf(
-                                                ObsidianBlack.copy(alpha = 0.92f),
-                                                ObsidianBlack.copy(alpha = 0.55f),
+                                                ObsidianBlack.copy(alpha = 0.90f),
+                                                ObsidianBlack.copy(alpha = 0.52f),
                                                 Color.Transparent
                                             )
                                         )
@@ -312,22 +346,24 @@ fun HomeScreen(
                             )
                             Column(
                                 modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(20.dp),
+                                    .fillMaxWidth()
+                                    .heightIn(min = 188.dp)
+                                    .padding(if (responsive.isSmallWidth) 14.dp else 20.dp),
                                 verticalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Surface(
-                                    color = VioletPrimary.copy(alpha = 0.25f),
-                                    border = BorderStroke(1.dp, VioletPrimary.copy(alpha = 0.6f)),
+                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.28f),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)),
                                     shape = RoundedCornerShape(50)
                                 ) {
                                     Text(
                                         text = "FEATURED PREMIERE",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = CyanAccent,
+                                        color = Color(0xFF67E8F9),
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                     )
                                 }
+                                Spacer(modifier = Modifier.height(24.dp))
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.Bottom,
@@ -336,41 +372,47 @@ fun HomeScreen(
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = featuredSong?.title ?: "Original Studio Vault",
-                                            style = MaterialTheme.typography.headlineMedium,
-                                            color = TextPrimary,
-                                            maxLines = 1,
+                                            style = if (responsive.isSmallWidth) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
+                                            color = Color.White,
+                                            maxLines = 2,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
                                             text = featuredSong?.let { "${it.artistName} • ${it.genre}" }
-                                                ?: "Add compositions from Admin Studio to start streaming",
+                                                ?: "Add compositions from Creator Studio to start streaming",
                                             style = MaterialTheme.typography.bodyMedium,
-                                            color = TextSecondary,
-                                            maxLines = 1,
+                                            color = Color(0xFFD6DAE6),
+                                            maxLines = 2,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                     if (featuredSong != null) {
                                         Spacer(modifier = Modifier.width(12.dp))
-                                        Surface(
+                                        NeumorphicIconButton(
                                             onClick = { onPlaySong(featuredSong, data.songs) },
-                                            shape = CircleShape,
-                                            color = VioletPrimary,
-                                            modifier = Modifier.size(48.dp)
+                                            size = 48.dp,
+                                            isAccent = true
                                         ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Icon(
-                                                    imageVector = Icons.Filled.PlayArrow,
-                                                    contentDescription = "Play featured",
-                                                    tint = ObsidianBlack
-                                                )
-                                            }
+                                            Icon(
+                                                imageVector = Icons.Filled.PlayArrow,
+                                                contentDescription = "Play featured"
+                                            )
                                         }
                                     }
                                 }
                             }
                         }
                     }
+                }
+
+                // Animated Daily Listening Streak & Trophy Progress Card
+                item(key = "home_daily_streak_item") {
+                    HomeDailyStreakCard(
+                        stats = listeningStats,
+                        playlistsCount = playlistsCount,
+                        favouritesCount = favouriteIds.size,
+                        onClick = onOpenStreakSheet
+                    )
                 }
 
                 if (data.songs.isEmpty() && data.albums.isEmpty()) {
@@ -388,11 +430,14 @@ fun HomeScreen(
                         item {
                             SectionHeader("Recently Played", "Continue where you paused")
                             Spacer(modifier = Modifier.height(10.dp))
+                            val uniqueRecent = remember(recentlyPlayed) {
+                                recentlyPlayed.distinctBy { it.songId }.take(10)
+                            }
                             LazyRow(
-                                contentPadding = PaddingValues(horizontal = 20.dp),
+                                contentPadding = PaddingValues(horizontal = horizPad),
                                 horizontalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
-                                items(recentlyPlayed.take(10), key = { it.songId }) { entry ->
+                                items(uniqueRecent, key = { it.songId }) { entry ->
                                     val matchedSong = data.songs.firstOrNull { it.id == entry.songId }
                                     MediaArtworkCard(
                                         title = entry.songTitle,
@@ -418,7 +463,7 @@ fun HomeScreen(
                             SectionHeader("Recently Added", "Fresh from the studio")
                             Spacer(modifier = Modifier.height(10.dp))
                             LazyRow(
-                                contentPadding = PaddingValues(horizontal = 20.dp),
+                                contentPadding = PaddingValues(horizontal = horizPad),
                                 horizontalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
                                 items(data.recentlyAdded.take(12), key = { it.id }) { song ->
@@ -447,25 +492,21 @@ fun HomeScreen(
                         }
                         Column {
                             SectionHeader("Trending Compositions", "Most listened across Resonance")
-                            Row(
-                                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = horizPad, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                tabs.forEachIndexed { idx, label ->
-                                    FilterChip(
+                                itemsIndexed(tabs) { idx, label ->
+                                    NeumorphicChip(
+                                        label = label,
                                         selected = trendingTabIndex == idx,
                                         onClick = { trendingTabIndex = idx },
-                                        label = { Text(label) },
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = VioletPrimary.copy(alpha = 0.25f),
-                                            selectedLabelColor = VioletPrimary
-                                        ),
                                         modifier = Modifier.testTag("trending_tab_$idx")
                                     )
                                 }
                             }
                             Column(
-                                modifier = Modifier.padding(horizontal = 20.dp),
+                                modifier = Modifier.padding(horizontal = horizPad),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 trendingSongs.take(5).forEachIndexed { index, song ->
@@ -491,7 +532,7 @@ fun HomeScreen(
                             SectionHeader("Popular Albums & Releases", "Complete studio collections")
                             Spacer(modifier = Modifier.height(10.dp))
                             LazyRow(
-                                contentPadding = PaddingValues(horizontal = 20.dp),
+                                contentPadding = PaddingValues(horizontal = horizPad),
                                 horizontalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
                                 items(data.popularAlbums, key = { it.id }) { album ->
@@ -514,7 +555,7 @@ fun HomeScreen(
                             SectionHeader("Recommended Playlists", "Curated moods & instrumentals")
                             Spacer(modifier = Modifier.height(10.dp))
                             LazyRow(
-                                contentPadding = PaddingValues(horizontal = 20.dp),
+                                contentPadding = PaddingValues(horizontal = horizPad),
                                 horizontalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
                                 items(data.featuredPlaylists, key = { it.id }) { pl ->
@@ -533,21 +574,141 @@ fun HomeScreen(
             }
         }
     }
+
+    // In-App Release Alerts Bottom Sheet
+    if (showNotificationsSheet) {
+        val data = (dashboardState as? UiState.Success)?.data
+        ModalBottomSheet(
+            onDismissRequest = { showNotificationsSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = neu.surface,
+            contentColor = neu.textPrimary
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = horizPad, vertical = 8.dp)
+                    .testTag("release_alerts_sheet"),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(Icons.Filled.Notifications, contentDescription = null, tint = neu.accent)
+                    Column {
+                        Text("Release Alerts & Drops", style = MaterialTheme.typography.titleLarge, color = neu.textPrimary)
+                        Text("Newest studio tracks, albums & playlists", style = MaterialTheme.typography.bodySmall, color = neu.textSecondary)
+                    }
+                }
+                HorizontalDivider(color = neu.borderHighlight)
+
+                val latestSongs = data?.recentlyAdded?.take(6).orEmpty()
+                val latestAlbums = data?.newReleases?.take(3).orEmpty()
+
+                if (latestSongs.isEmpty() && latestAlbums.isEmpty()) {
+                    Text(
+                        text = "You're all caught up! New compositions will appear here as soon as they drop.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = neu.textSecondary,
+                        modifier = Modifier.padding(vertical = 20.dp)
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = if (responsive.isShortHeight) 240.dp else 420.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        contentPadding = PaddingValues(bottom = 20.dp)
+                    ) {
+                        if (latestAlbums.isNotEmpty()) {
+                            item {
+                                Text("Latest Albums", style = MaterialTheme.typography.labelLarge, color = neu.accent)
+                            }
+                            items(latestAlbums, key = { "alert_alb_${it.id}" }) { album ->
+                                NeumorphicCard(
+                                    onClick = {
+                                        showNotificationsSheet = false
+                                        onAlbumClick(album)
+                                    },
+                                    cornerRadius = 16.dp,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        ResonanceArtwork(
+                                            imageUrl = album.coverImageUrl,
+                                            contentDescription = album.title,
+                                            modifier = Modifier.size(48.dp)
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(album.title, style = MaterialTheme.typography.titleSmall, color = neu.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text("New Album • ${album.artistName}", style = MaterialTheme.typography.bodySmall, color = neu.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                        Icon(Icons.Filled.Album, contentDescription = null, tint = neu.accentCyan)
+                                    }
+                                }
+                            }
+                        }
+
+                        if (latestSongs.isNotEmpty()) {
+                            item {
+                                Text("Fresh Releases", style = MaterialTheme.typography.labelLarge, color = neu.accent)
+                            }
+                            items(latestSongs, key = { "alert_song_${it.id}" }) { song ->
+                                NeumorphicCard(
+                                    onClick = {
+                                        showNotificationsSheet = false
+                                        onPlaySong(song, latestSongs)
+                                    },
+                                    cornerRadius = 16.dp,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        ResonanceArtwork(
+                                            imageUrl = song.coverImageUrl,
+                                            contentDescription = song.title,
+                                            modifier = Modifier.size(48.dp)
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(song.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = neu.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text("${song.artistName} • ${song.genre}", style = MaterialTheme.typography.bodySmall, color = neu.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                        Icon(Icons.Filled.MusicNote, contentDescription = "Play", tint = neu.accent)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
 fun SectionHeader(title: String, subtitle: String? = null) {
-    Column(modifier = Modifier.padding(horizontal = 20.dp)) {
+    val neu = LocalNeumorphicColors.current
+    val responsive = LocalResponsiveWindowInfo.current
+    Column(modifier = Modifier.padding(horizontal = responsive.horizontalPadding)) {
         Text(
             text = title,
             style = MaterialTheme.typography.titleLarge,
-            color = TextPrimary
+            color = neu.textPrimary
         )
         if (!subtitle.isNullOrBlank()) {
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodyMedium,
-                color = TextSecondary
+                color = neu.textSecondary
             )
         }
     }

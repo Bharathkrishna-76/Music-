@@ -69,22 +69,23 @@ class AuthRepository(
     /**
      * Checks trusted backend authorization signals:
      * 1. Firebase Custom Claim (`admin == true`) on the verified ID token
-     * 2. Verified creator owner email match
+     * 2. Verified creator owner email match (`BOOTSTRAP_ADMIN_EMAIL`)
      * Note: Security rules independently enforce all server-side admin boundaries.
      */
     suspend fun resolveIsTrustedAdmin(user: FirebaseUser): Boolean {
-        return try {
-            val tokenResult = user.getIdToken(false).await()
-            val hasAdminClaim = tokenResult.claims["admin"] == true
-            val isVerifiedBootstrapOwner =
-                user.isEmailVerified && user.email.equals(BOOTSTRAP_ADMIN_EMAIL, ignoreCase = true)
-            hasAdminClaim || isVerifiedBootstrapOwner
+        val email = user.email ?: return false
+        val tokenResult = try {
+            user.getIdToken(false).await()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.w(TAG, "Unable to inspect ID token claims: ${e.message}")
-            user.isEmailVerified && user.email.equals(BOOTSTRAP_ADMIN_EMAIL, ignoreCase = true)
+            null
         }
+        val hasAdminClaim = tokenResult?.claims?.get("admin") == true
+        val isEmailVerified = user.isEmailVerified || tokenResult?.claims?.get("email_verified") == true
+        val isBootstrapAdmin = email.equals(BOOTSTRAP_ADMIN_EMAIL, ignoreCase = true) && isEmailVerified
+        return hasAdminClaim || isBootstrapAdmin
     }
 
     suspend fun ensureUserProfile(user: FirebaseUser): UserProfile {
