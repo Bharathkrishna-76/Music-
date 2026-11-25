@@ -21,10 +21,14 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.LocalFireDepartment
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -39,7 +43,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.DownloadStatus
@@ -49,6 +55,7 @@ import com.example.domain.model.Artist
 import com.example.domain.model.PlayHistoryEntry
 import com.example.domain.model.Song
 import com.example.domain.model.UiState
+import com.example.domain.streak.StreakAchievementEngine
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.LocalResponsiveWindowInfo
 import com.example.ui.components.NeumorphicCard
@@ -56,6 +63,7 @@ import com.example.ui.components.NeumorphicChip
 import com.example.ui.components.ResonanceArtwork
 import com.example.ui.components.SongRowItem
 import com.example.ui.components.formatDurationMs
+import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.LocalNeumorphicColors
 import com.example.ui.theme.RoseFavourite
@@ -91,7 +99,10 @@ fun LibraryScreen(
     onPauseDownload: (String) -> Unit,
     onResumeDownload: (Song) -> Unit,
     onDeleteDownload: (String) -> Unit,
-    onClearAllDownloads: () -> Unit
+    onClearAllDownloads: () -> Unit,
+    isOfflineDownloadUnlocked: Boolean = true,
+    streakProgressDays: Int = StreakAchievementEngine.OFFLINE_UNLOCK_STREAK_DAYS,
+    onOpenStreakSheet: () -> Unit = {}
 ) {
     val neu = LocalNeumorphicColors.current
     val responsive = LocalResponsiveWindowInfo.current
@@ -377,7 +388,7 @@ fun LibraryScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 ResonanceArtwork(
-                                    imageUrl = entry.coverImageUrl,
+                                    imageUrl = song?.coverImageUrl?.takeIf { it.isNotBlank() } ?: entry.coverImageUrl,
                                     contentDescription = entry.songTitle,
                                     modifier = Modifier.size(52.dp)
                                 )
@@ -400,24 +411,120 @@ fun LibraryScreen(
             LibrarySection.DOWNLOADS -> {
                 val totalBytes = downloads.sumOf { it.bytesDownloaded }
                 val totalMb = String.format(Locale.US, "%.2f MB", totalBytes / (1024.0 * 1024.0))
+                val targetDays = StreakAchievementEngine.OFFLINE_UNLOCK_STREAK_DAYS
+                val streakFraction = (streakProgressDays.toFloat() / targetDays.toFloat()).coerceIn(0f, 1f)
+
+                item {
+                    NeumorphicCard(
+                        cornerRadius = 20.dp,
+                        accentBorder = if (isOfflineDownloadUnlocked) {
+                            EmeraldSuccess.copy(alpha = 0.45f)
+                        } else {
+                            AmberWarning.copy(alpha = 0.55f)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = horizPad)
+                            .testTag("offline_streak_vault_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (isOfflineDownloadUnlocked) Icons.Filled.VerifiedUser else Icons.Filled.Lock,
+                                    contentDescription = null,
+                                    tint = if (isOfflineDownloadUnlocked) EmeraldSuccess else AmberWarning,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (isOfflineDownloadUnlocked) {
+                                            "Private In-App Offline Vault Unlocked"
+                                        } else {
+                                            "Unlock Offline Playback (30-Day Streak)"
+                                        },
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = neu.textPrimary
+                                    )
+                                    Text(
+                                        text = if (isOfflineDownloadUnlocked) {
+                                            "30-day legend reward active • Audio files stay privately inside Resonance only."
+                                        } else {
+                                            "Listen continuously for $targetDays days to save songs privately inside Resonance (never in public storage)."
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = neu.textSecondary
+                                    )
+                                }
+                            }
+
+                            if (!isOfflineDownloadUnlocked) {
+                                LinearProgressIndicator(
+                                    progress = { streakFraction },
+                                    color = AmberWarning,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(7.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.LocalFireDepartment,
+                                            contentDescription = null,
+                                            tint = AmberWarning,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = "$streakProgressDays / $targetDays days completed",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = AmberWarning
+                                        )
+                                    }
+                                    Button(
+                                        onClick = onOpenStreakSheet,
+                                        shape = RoundedCornerShape(12.dp)
+                                    ) {
+                                        Text("View Streak")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 item {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 20.dp),
+                            .padding(horizontal = horizPad),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column {
-                            Text("Offline Storage", style = MaterialTheme.typography.titleMedium, color = neu.textPrimary)
-                            Text("${downloads.size} items • $totalMb used", style = MaterialTheme.typography.bodyMedium, color = neu.textSecondary)
+                            Text("Private App Vault", style = MaterialTheme.typography.titleMedium, color = neu.textPrimary)
+                            Text("${downloads.size} items • $totalMb inside Resonance", style = MaterialTheme.typography.bodyMedium, color = neu.textSecondary)
                         }
                         if (downloads.isNotEmpty()) {
                             TextButton(
                                 onClick = onClearAllDownloads,
                                 modifier = Modifier.testTag("clear_downloads_button")
                             ) {
-                                Text("Clear Storage", color = RoseFavourite)
+                                Text("Clear Vault", color = RoseFavourite)
                             }
                         }
                     }
@@ -426,8 +533,12 @@ fun LibraryScreen(
                 if (downloads.isEmpty()) {
                     item {
                         EmptyStateCard(
-                            title = "No Offline Downloads",
-                            subtitle = "Download published songs from track options or the player for offline playback."
+                            title = if (isOfflineDownloadUnlocked) "No Offline Downloads Yet" else "Offline Vault Locked",
+                            subtitle = if (isOfflineDownloadUnlocked) {
+                                "Download songs from the player or track menu. All offline audio stays privately inside Resonance."
+                            } else {
+                                "Keep your daily listening streak alive to reach 30 continuous days and unlock offline playback."
+                            }
                         )
                     }
                 } else {
@@ -461,7 +572,7 @@ fun LibraryScreen(
                             Column(modifier = Modifier.padding(12.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     ResonanceArtwork(
-                                        imageUrl = dl.coverImageUrl,
+                                        imageUrl = matchedSong.coverImageUrl.ifBlank { dl.coverImageUrl },
                                         contentDescription = dl.title,
                                         modifier = Modifier.size(50.dp)
                                     )

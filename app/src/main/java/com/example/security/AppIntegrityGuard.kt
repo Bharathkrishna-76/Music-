@@ -50,9 +50,8 @@ sealed class IntegrityResult {
 object AppIntegrityGuard {
 
     private const val EXPECTED_PACKAGE = "com.aistudio.originalmusic.krmvqt"
-    private val ALLOWED_CERT_SHA1S = setOf(
-        "562650568492fbd8f687905e12cef138b67c0c91",
-        "ed1628c78689e5a02a9ef0bf1f797d76c377ef35"
+    private val ALLOWED_CERT_SHA256S = setOf(
+        "6f343944da80b4bcae17a5e614a8085a56f3f11b713176eb6c1f2568b2e7011a"
     )
 
     fun verify(context: Context): IntegrityResult {
@@ -67,15 +66,15 @@ object AppIntegrityGuard {
             )
         }
 
-        val sha1Fingerprints = getSigningCertificateSha1s(context)
-        if (sha1Fingerprints.isEmpty()) {
+        val sha256Fingerprints = getSigningCertificateSha256s(context)
+        if (sha256Fingerprints.isEmpty()) {
             return IntegrityResult.Blocked(
                 "App signature could not be verified. Please reinstall the official Resonance app."
             )
         }
 
-        val matched = sha1Fingerprints.any { fp ->
-            ALLOWED_CERT_SHA1S.any { allowed -> fp.equals(allowed, ignoreCase = true) }
+        val matched = sha256Fingerprints.any { fp ->
+            ALLOWED_CERT_SHA256S.any { allowed -> fp.equals(allowed, ignoreCase = true) }
         }
         return if (matched) {
             IntegrityResult.Verified
@@ -87,7 +86,7 @@ object AppIntegrityGuard {
     }
 
     @Suppress("DEPRECATION")
-    private fun getSigningCertificateSha1s(context: Context): List<String> {
+    private fun getSigningCertificateSha256s(context: Context): List<String> {
         return try {
             val pm = context.packageManager
             val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -109,7 +108,7 @@ object AppIntegrityGuard {
                 info.signatures
             } ?: return emptyList()
 
-            val digest = MessageDigest.getInstance("SHA-1")
+            val digest = MessageDigest.getInstance("SHA-256")
             signatures.map { sig ->
                 digest.reset()
                 digest.digest(sig.toByteArray()).joinToString("") { byte ->

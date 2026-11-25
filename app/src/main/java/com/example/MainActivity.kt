@@ -34,10 +34,12 @@ import androidx.compose.material.icons.automirrored.outlined.QueueMusic
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LibraryMusic
+import androidx.compose.material.icons.filled.OndemandVideo
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LibraryMusic
+import androidx.compose.material.icons.outlined.OndemandVideo
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
@@ -67,6 +69,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -85,9 +88,13 @@ import com.example.domain.model.AudioQuality
 import com.example.domain.model.Song
 import com.example.domain.model.UiState
 import com.example.domain.playback.DriveAwarePlaybackStreamProvider
+import com.example.domain.streak.StreakAchievementEngine
+import com.example.domain.update.AppUpdateChecker
+import com.example.domain.update.AppUpdateDecision
 import com.example.service.OfflineDownloadManager
 import com.example.service.PlaybackController
 import com.example.ui.components.AchievementCelebrationDialog
+import com.example.ui.components.AppUpdateDialog
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.LocalResponsiveWindowInfo
 import com.example.ui.components.MiniPlayerBar
@@ -120,6 +127,7 @@ import com.example.security.IntegrityBlockedScreen
 import com.example.security.IntegrityResult
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.TrackOptionsBottomSheet
+import com.example.ui.screens.VideosScreen
 import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.LocalNeumorphicColors
 import com.example.ui.theme.ResonanceGradients
@@ -136,6 +144,7 @@ private object Routes {
     const val MAIN_TABS = "main_tabs"
     const val HOME = "home"
     const val EXPLORE = "explore"
+    const val VIDEOS = "videos"
     const val LIBRARY = "library"
     const val PLAYLISTS = "playlists"
     const val PROFILE = "profile"
@@ -407,9 +416,77 @@ private fun ResonanceAuthenticatedShell(
     val searchQuery by catalogViewModel.searchQuery.collectAsStateWithLifecycle()
     val sortOption by catalogViewModel.sortOption.collectAsStateWithLifecycle()
     val selectedGenre by catalogViewModel.selectedGenre.collectAsStateWithLifecycle()
+    val selectedLanguage by catalogViewModel.selectedLanguage.collectAsStateWithLifecycle()
     val hasMorePages by catalogViewModel.hasMorePages.collectAsStateWithLifecycle()
     val isLoadingMore by catalogViewModel.isLoadingMore.collectAsStateWithLifecycle()
     val actionMessage by catalogViewModel.actionMessage.collectAsStateWithLifecycle()
+    val appReleaseConfig by catalogViewModel.appReleaseConfig.collectAsStateWithLifecycle()
+
+    var dismissedUpdateForSession by rememberSaveable { mutableStateOf(false) }
+    var manualUpdatePrompt by remember { mutableStateOf<AppUpdateDecision.UpdateAvailable?>(null) }
+
+    val currentInstallTimeMs = remember(context) { readInstalledPackageLastUpdateTimeMs(context) }
+
+    // Record installed version upgrade once; once updated, clear stale update prompts automatically
+    LaunchedEffect(appSettings.lastSeenInstalledVersionCode) {
+        val currentCode = BuildConfig.VERSION_CODE
+        val prevCode = appSettings.lastSeenInstalledVersionCode
+        if (currentCode > prevCode) {
+            prefs.setLastSeenInstalledVersionCode(currentCode)
+            if (appSettings.dismissedUpdateVersionCode in 1..currentCode) {
+                prefs.setDismissedUpdateVersionCode(0)
+            }
+            if (prevCode > 0) {
+                snackbarHostState.showSnackbar("Updated to Resonance v${BuildConfig.VERSION_NAME}!")
+            }
+        }
+    }
+
+    // Detect verified post-download APK install via PackageInfo.lastUpdateTime so phones never
+    // re-prompt after downloading & installing an update even if remote metadata lagged/overshot.
+    val pendingInstallVerified = appSettings.pendingUpdateVersionCode > 0 &&
+        appSettings.pendingUpdateBaselineInstallTimeMs > 0L &&
+        currentInstallTimeMs > appSettings.pendingUpdateBaselineInstallTimeMs
+
+    LaunchedEffect(pendingInstallVerified, appSettings.pendingUpdateVersionCode) {
+        if (pendingInstallVerified) {
+            prefs.markUpdateInstallCompleted(
+                maxOf(BuildConfig.VERSION_CODE, appSettings.pendingUpdateVersionCode)
+            )
+            snackbarHostState.showSnackbar("Update installed — Resonance is up to date!")
+        }
+    }
+
+    val effectiveCompletedVersionCode = if (pendingInstallVerified) {
+        maxOf(appSettings.completedUpdateVersionCode, appSettings.pendingUpdateVersionCode)
+    } else {
+        appSettings.completedUpdateVersionCode
+    }
+
+    val autoUpdateDecision = remember(
+        appReleaseConfig,
+        appSettings.dismissedUpdateVersionCode,
+        dismissedUpdateForSession,
+        isTrustedAdmin,
+        effectiveCompletedVersionCode
+    ) {
+        val decision = AppUpdateChecker.evaluate(
+            config = appReleaseConfig,
+            installedVersionCode = BuildConfig.VERSION_CODE,
+            installedVersionName = BuildConfig.VERSION_NAME,
+            dismissedVersionCode = appSettings.dismissedUpdateVersionCode,
+            isAdmin = isTrustedAdmin,
+            completedVersionCode = effectiveCompletedVersionCode
+        )
+        if (decision is AppUpdateDecision.UpdateAvailable &&
+            (!decision.config.isMandatory || isTrustedAdmin) &&
+            dismissedUpdateForSession
+        ) {
+            AppUpdateDecision.UpToDate
+        } else {
+            decision
+        }
+    }
 
     val playbackState by playerViewModel.playbackState.collectAsStateWithLifecycle()
     val audioEffectsState by playerViewModel.audioEffectsState.collectAsStateWithLifecycle()
@@ -417,6 +494,12 @@ private fun ResonanceAuthenticatedShell(
     val preferredQuality = AudioQuality.fromRaw(userProfile?.preferredAudioQuality)
     val downloadedIds = remember(downloads) {
         downloads.filter { it.status == DownloadStatus.COMPLETED.raw }.map { it.songId }.toSet()
+    }
+    val isOfflineDownloadUnlocked = remember(listeningStats) {
+        StreakAchievementEngine.isOfflineDownloadUnlocked(listeningStats)
+    }
+    val streakProgressDays = remember(listeningStats) {
+        StreakAchievementEngine.offlineUnlockProgressDays(listeningStats)
     }
 
     var showFullPlayer by rememberSaveable { mutableStateOf(false) }
@@ -453,6 +536,7 @@ private fun ResonanceAuthenticatedShell(
         listOf(
             NavTabItem(Routes.HOME, "Home", Icons.Filled.Home, Icons.Outlined.Home),
             NavTabItem(Routes.EXPLORE, "Explore", Icons.Filled.Explore, Icons.Outlined.Explore),
+            NavTabItem(Routes.VIDEOS, "Videos", Icons.Filled.OndemandVideo, Icons.Outlined.OndemandVideo),
             NavTabItem(Routes.LIBRARY, "Library", Icons.Filled.LibraryMusic, Icons.Outlined.LibraryMusic),
             NavTabItem(Routes.PLAYLISTS, "Playlists", Icons.AutoMirrored.Filled.QueueMusic, Icons.AutoMirrored.Outlined.QueueMusic),
             NavTabItem(Routes.PROFILE, "Profile", Icons.Filled.Person, Icons.Outlined.Person)
@@ -521,6 +605,7 @@ private fun ResonanceAuthenticatedShell(
                                             label = {
                                                 Text(
                                                     text = item.label,
+                                                    fontSize = 10.sp,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
                                                     softWrap = false
@@ -646,7 +731,7 @@ private fun ResonanceAuthenticatedShell(
 
                                     Routes.EXPLORE -> {
                                         val allSongs = (dashboardState as? UiState.Success)?.data?.songs.orEmpty()
-                                        val filtered = remember(allSongs, searchQuery, sortOption, selectedGenre) {
+                                        val filtered = remember(allSongs, searchQuery, sortOption, selectedGenre, selectedLanguage) {
                                             catalogViewModel.filterAndSortSongs(allSongs)
                                         }
                                         ExploreScreen(
@@ -654,6 +739,7 @@ private fun ResonanceAuthenticatedShell(
                                             searchQuery = searchQuery,
                                             sortOption = sortOption,
                                             selectedGenre = selectedGenre,
+                                            selectedLanguage = selectedLanguage,
                                             filteredSongs = filtered,
                                             currentSongId = playbackState.currentSong?.id,
                                             isPlaying = playbackState.isPlaying,
@@ -664,12 +750,22 @@ private fun ResonanceAuthenticatedShell(
                                             onSearchQueryChange = { catalogViewModel.setSearchQuery(it) },
                                             onSortChange = { catalogViewModel.setSortOption(it) },
                                             onGenreSelect = { catalogViewModel.setSelectedGenre(it) },
+                                            onLanguageSelect = { catalogViewModel.setSelectedLanguage(it) },
                                             onPlaySong = { song, queue -> playSongs(song, queue, 0L) },
                                             onAlbumClick = { album -> navController.navigate("album/${album.id}") },
                                             onArtistClick = { artist -> navController.navigate("artist/${artist.id}") },
                                             onToggleFavourite = { catalogViewModel.toggleFavourite(it) },
                                             onSongMoreClick = { selectedSongForOptions = it },
                                             onLoadMore = { catalogViewModel.loadNextSongsPage() }
+                                        )
+                                    }
+
+                                    Routes.VIDEOS -> {
+                                        val data = (dashboardState as? UiState.Success)?.data
+                                        VideosScreen(
+                                            videoSongs = data?.videoSongs.orEmpty(),
+                                            videoPlaylists = data?.videoPlaylists.orEmpty(),
+                                            bottomContentPadding = 140.dp
                                         )
                                     }
 
@@ -699,7 +795,10 @@ private fun ResonanceAuthenticatedShell(
                                                 )
                                             },
                                             onDeleteDownload = { catalogViewModel.deleteDownload(it) },
-                                            onClearAllDownloads = { catalogViewModel.clearAllDownloads() }
+                                            onClearAllDownloads = { catalogViewModel.clearAllDownloads() },
+                                            isOfflineDownloadUnlocked = isOfflineDownloadUnlocked,
+                                            streakProgressDays = streakProgressDays,
+                                            onOpenStreakSheet = { showStreakSheet = true }
                                         )
                                     }
 
@@ -780,7 +879,31 @@ private fun ResonanceAuthenticatedShell(
                                             listeningStats = listeningStats,
                                             playlistsCount = userPlaylists.size,
                                             favouritesCount = favouriteIds.size,
-                                            onOpenStreakSheet = { showStreakSheet = true }
+                                            onOpenStreakSheet = { showStreakSheet = true },
+                                            appReleaseConfig = appReleaseConfig,
+                                            onCheckForUpdatesClick = {
+                                                val check = AppUpdateChecker.evaluate(
+                                                    config = appReleaseConfig,
+                                                    installedVersionCode = BuildConfig.VERSION_CODE,
+                                                    installedVersionName = BuildConfig.VERSION_NAME,
+                                                    dismissedVersionCode = 0,
+                                                    ignoreDismissed = true,
+                                                    isAdmin = isTrustedAdmin,
+                                                    completedVersionCode = effectiveCompletedVersionCode
+                                                )
+                                                when (check) {
+                                                    is AppUpdateDecision.UpdateAvailable -> {
+                                                        manualUpdatePrompt = check
+                                                    }
+                                                    AppUpdateDecision.UpToDate -> {
+                                                        scope.launch {
+                                                            snackbarHostState.showSnackbar(
+                                                                "You're on the latest version (v${BuildConfig.VERSION_NAME})."
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         )
                                     }
                                 }
@@ -856,7 +979,9 @@ private fun ResonanceAuthenticatedShell(
                                 PlaylistDetailScreen(
                                     title = playlist.name,
                                     subtitle = "${playlistSongs.size} tracks in personal playlist",
-                                    coverImageUrl = playlist.coverImageUrl.ifBlank { playlistSongs.firstOrNull()?.coverImageUrl.orEmpty() },
+                                    coverImageUrl = playlist.coverImageUrl.ifBlank {
+                                        playlistSongs.firstNotNullOfOrNull { it.coverImageUrl.takeIf { u -> u.isNotBlank() } }.orEmpty()
+                                    },
                                     songs = playlistSongs,
                                     isEditablePersonalPlaylist = true,
                                     availableSongs = allSongs,
@@ -891,7 +1016,9 @@ private fun ResonanceAuthenticatedShell(
                                 PlaylistDetailScreen(
                                     title = fp.name,
                                     subtitle = fp.description,
-                                    coverImageUrl = fp.coverImageUrl.ifBlank { playlistSongs.firstOrNull()?.coverImageUrl.orEmpty() },
+                                    coverImageUrl = fp.coverImageUrl.ifBlank {
+                                        playlistSongs.firstNotNullOfOrNull { it.coverImageUrl.takeIf { u -> u.isNotBlank() } }.orEmpty()
+                                    },
                                     songs = playlistSongs,
                                     isEditablePersonalPlaylist = false,
                                     currentSongId = playbackState.currentSong?.id,
@@ -1003,7 +1130,13 @@ private fun ResonanceAuthenticatedShell(
                 },
                 onSetCustomEqBand = { idx, level -> playerViewModel.setCustomBand(idx, level) },
                 onRetry = { playerViewModel.retryPlayback(preferredQuality) },
-                onOpenLyricsOverlay = { showLyricsOverlay = true }
+                onOpenLyricsOverlay = { showLyricsOverlay = true },
+                isOfflineDownloadUnlocked = isOfflineDownloadUnlocked,
+                streakProgressDays = streakProgressDays,
+                onOpenStreakSheet = {
+                    showFullPlayer = false
+                    showStreakSheet = true
+                }
             )
         }
 
@@ -1063,7 +1196,10 @@ private fun ResonanceAuthenticatedShell(
                         playerViewModel.playSong(targetSong, allSongs, preferredQuality)
                     }
                     showLyricsOverlay = true
-                }
+                },
+                isOfflineDownloadUnlocked = isOfflineDownloadUnlocked,
+                streakProgressDays = streakProgressDays,
+                onOpenStreakSheet = { showStreakSheet = true }
             )
         }
 
@@ -1082,6 +1218,69 @@ private fun ResonanceAuthenticatedShell(
                 onDismiss = { catalogViewModel.dismissAchievementCelebration() }
             )
         }
+
+        val isInsideAdminStudio = currentRoute == Routes.ADMIN_DASHBOARD
+        val activeUpdatePrompt = manualUpdatePrompt
+            ?: if (isInsideAdminStudio) {
+                null
+            } else {
+                autoUpdateDecision as? AppUpdateDecision.UpdateAvailable
+            }
+        activeUpdatePrompt?.let { update ->
+            AppUpdateDialog(
+                update = update,
+                isAdmin = isTrustedAdmin,
+                onUpdateNow = {
+                    scope.launch {
+                        prefs.recordUpdateDownloadStarted(
+                            targetVersionCode = update.config.latestVersionCode,
+                            baselineInstallTimeMs = currentInstallTimeMs
+                        )
+                    }
+                    if (!update.config.isMandatory || isTrustedAdmin) {
+                        dismissedUpdateForSession = true
+                        manualUpdatePrompt = null
+                    }
+                },
+                onLater = {
+                    dismissedUpdateForSession = true
+                    manualUpdatePrompt = null
+                },
+                onSkipVersion = {
+                    dismissedUpdateForSession = true
+                    manualUpdatePrompt = null
+                    scope.launch {
+                        prefs.setDismissedUpdateVersionCode(update.config.latestVersionCode)
+                    }
+                },
+                onManageInAdmin = if (isTrustedAdmin) {
+                    {
+                        dismissedUpdateForSession = true
+                        manualUpdatePrompt = null
+                        if (navController.currentDestination?.route != Routes.ADMIN_DASHBOARD) {
+                            navController.navigate(Routes.ADMIN_DASHBOARD)
+                        }
+                    }
+                } else {
+                    null
+                }
+            )
+        }
         }
     }
+}
+
+@Suppress("DEPRECATION")
+private fun readInstalledPackageLastUpdateTimeMs(context: Context): Long {
+    return runCatching {
+        val pkgInfo = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            context.packageManager.getPackageInfo(
+                context.packageName,
+                android.content.pm.PackageManager.PackageInfoFlags.of(0)
+            )
+        } else {
+            context.packageManager.getPackageInfo(context.packageName, 0)
+        }
+        pkgInfo.lastUpdateTime
+    }.getOrDefault(0L)
 }

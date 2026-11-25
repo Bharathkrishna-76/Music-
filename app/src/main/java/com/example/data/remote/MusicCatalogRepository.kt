@@ -3,6 +3,7 @@ package com.example.data.remote
 import android.content.Context
 import com.example.R
 import com.example.domain.model.Album
+import com.example.domain.model.AppReleaseConfig
 import com.example.domain.model.Artist
 import com.example.domain.model.FeaturedPlaylist
 import com.example.domain.model.PlayEvent
@@ -10,6 +11,8 @@ import com.example.domain.model.Song
 import com.example.domain.model.SongSource
 import com.example.domain.model.UserListeningStats
 import com.example.domain.model.UserProfile
+import com.example.domain.model.VideoPlaylist
+import com.example.domain.model.VideoSong
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
@@ -144,6 +147,42 @@ class MusicCatalogRepository(
             }
     }
 
+    fun observePublishedVideoSongs(): Flow<List<VideoSong>> {
+        val path = "videoSongs"
+        return db.collection(path)
+            .whereEqualTo("isPublished", true)
+            .limit(100L)
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObjects(
+                    VideoSong::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ).sortedByDescending { it.createdAt?.seconds ?: 0L }
+            }
+            .catch { error ->
+                logFlowFirestoreError(error, OperationType.LIST, path)
+                throw error
+            }
+    }
+
+    fun observePublishedVideoPlaylists(): Flow<List<VideoPlaylist>> {
+        val path = "videoPlaylists"
+        return db.collection(path)
+            .whereEqualTo("isPublished", true)
+            .limit(100L)
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObjects(
+                    VideoPlaylist::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ).sortedByDescending { it.createdAt?.seconds ?: 0L }
+            }
+            .catch { error ->
+                logFlowFirestoreError(error, OperationType.LIST, path)
+                throw error
+            }
+    }
+
     // --- ADMIN CATALOG MANAGEMENT ---
 
     fun observeAllSongsAdmin(): Flow<List<Song>> {
@@ -203,6 +242,38 @@ class MusicCatalogRepository(
                     FeaturedPlaylist::class.java,
                     DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                 )
+            }
+            .catch { error ->
+                logFlowFirestoreError(error, OperationType.LIST, path)
+                throw error
+            }
+    }
+
+    fun observeAllVideoSongsAdmin(): Flow<List<VideoSong>> {
+        val path = "videoSongs"
+        return db.collection(path)
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObjects(
+                    VideoSong::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ).sortedByDescending { it.createdAt?.seconds ?: 0L }
+            }
+            .catch { error ->
+                logFlowFirestoreError(error, OperationType.LIST, path)
+                throw error
+            }
+    }
+
+    fun observeAllVideoPlaylistsAdmin(): Flow<List<VideoPlaylist>> {
+        val path = "videoPlaylists"
+        return db.collection(path)
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObjects(
+                    VideoPlaylist::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ).sortedByDescending { it.createdAt?.seconds ?: 0L }
             }
             .catch { error ->
                 logFlowFirestoreError(error, OperationType.LIST, path)
@@ -304,6 +375,7 @@ class MusicCatalogRepository(
             song.albumId?.takeIf { it.isNotBlank() }?.let { put("albumId", it) }
             song.albumTitle?.takeIf { it.isNotBlank() }?.let { put("albumTitle", it) }
             put("genre", song.genre.trim())
+            put("language", song.language.trim().take(40))
             put("coverImageUrl", song.coverImageUrl.trim())
             put("durationMs", song.durationMs)
             put("lyrics", song.lyrics)
@@ -538,6 +610,164 @@ class MusicCatalogRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, docRef.path)
+            throw e
+        }
+    }
+
+    suspend fun saveVideoSong(video: VideoSong): String {
+        requireUserId()
+        val isCreate = video.id.isBlank()
+        val docRef = if (isCreate) {
+            db.collection("videoSongs").document()
+        } else {
+            db.collection("videoSongs").document(video.id)
+        }
+        val payload = buildMap<String, Any> {
+            put("title", video.title.trim().take(160))
+            put("artistName", video.artistName.trim().take(120))
+            put("youtubeUrl", video.youtubeUrl.trim())
+            put("youtubeVideoId", video.youtubeVideoId.trim())
+            put("thumbnailUrl", video.thumbnailUrl.trim())
+            put("genre", video.genre.trim().ifBlank { "Music Video" }.take(60))
+            put("language", video.language.trim().take(40))
+            video.playlistId?.takeIf { it.isNotBlank() }?.let { put("playlistId", it) }
+            video.playlistName?.takeIf { it.isNotBlank() }?.let { put("playlistName", it.take(120)) }
+            put("isPublished", video.isPublished)
+            if (isCreate) {
+                put("createdAt", FieldValue.serverTimestamp())
+            }
+            put("updatedAt", FieldValue.serverTimestamp())
+        }
+        return try {
+            if (isCreate) {
+                docRef.set(payload).await()
+            } else {
+                docRef.update(payload).await()
+            }
+            docRef.id
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, if (isCreate) OperationType.CREATE else OperationType.UPDATE, docRef.path)
+            throw e
+        }
+    }
+
+    suspend fun setVideoSongPublished(video: VideoSong, published: Boolean) {
+        requireUserId()
+        require(video.id.isNotBlank()) { "Video ID required" }
+        val docRef = db.collection("videoSongs").document(video.id)
+        try {
+            docRef.update(
+                mapOf(
+                    "isPublished" to published,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+            throw e
+        }
+    }
+
+    suspend fun deleteVideoSong(videoId: String) {
+        requireUserId()
+        val docRef = db.collection("videoSongs").document(videoId)
+        try {
+            docRef.delete().await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docRef.path)
+            throw e
+        }
+    }
+
+    suspend fun saveVideoPlaylist(playlist: VideoPlaylist): String {
+        requireUserId()
+        val isCreate = playlist.id.isBlank()
+        val docRef = if (isCreate) {
+            db.collection("videoPlaylists").document()
+        } else {
+            db.collection("videoPlaylists").document(playlist.id)
+        }
+        return try {
+            if (isCreate) {
+                val payload = mapOf(
+                    "name" to playlist.name.trim().take(120),
+                    "description" to playlist.description.trim().take(500),
+                    "thumbnailUrl" to playlist.thumbnailUrl.trim(),
+                    "videoIds" to playlist.videoIds.distinct().take(200),
+                    "isPublished" to playlist.isPublished,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                docRef.set(payload).await()
+            } else {
+                val updatePayload = mapOf(
+                    "name" to playlist.name.trim().take(120),
+                    "description" to playlist.description.trim().take(500),
+                    "thumbnailUrl" to playlist.thumbnailUrl.trim(),
+                    "videoIds" to playlist.videoIds.distinct().take(200),
+                    "isPublished" to playlist.isPublished,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                docRef.update(updatePayload).await()
+            }
+            docRef.id
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, if (isCreate) OperationType.CREATE else OperationType.UPDATE, docRef.path)
+            throw e
+        }
+    }
+
+    suspend fun deleteVideoPlaylist(playlistId: String) {
+        requireUserId()
+        val docRef = db.collection("videoPlaylists").document(playlistId)
+        try {
+            docRef.delete().await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docRef.path)
+            throw e
+        }
+    }
+
+    fun observeAppReleaseConfig(): Flow<AppReleaseConfig?> =
+        db.collection("appConfig")
+            .document("release")
+            .snapshots()
+            .map { doc ->
+                if (!doc.exists()) null else doc.toObject(AppReleaseConfig::class.java)
+            }
+            .catch { error ->
+                logFlowFirestoreError(error, OperationType.GET, "appConfig/release")
+                emit(null)
+            }
+
+    suspend fun saveAppReleaseConfig(config: AppReleaseConfig) {
+        requireUserId()
+        val docRef = db.collection("appConfig").document("release")
+        try {
+            val payload = mapOf(
+                "latestVersionCode" to config.latestVersionCode.coerceIn(1, 1_000_000),
+                "latestVersionName" to config.latestVersionName.trim().take(40),
+                "downloadUrl" to config.downloadUrl.trim().take(1000),
+                "releaseNotes" to config.releaseNotes.trim().take(2000),
+                "isMandatory" to config.isMandatory,
+                "isActive" to config.isActive,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            docRef.set(payload).await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docRef.path)
             throw e
         }
     }

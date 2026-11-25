@@ -90,6 +90,7 @@ data class Song(
     val albumId: String? = null,
     val albumTitle: String? = null,
     val genre: String = "",
+    val language: String = "",
     val coverImageUrl: String = "",
     val durationMs: Long = 0L,
     val lyrics: String = "",
@@ -130,6 +131,39 @@ data class FeaturedPlaylist(
     val description: String = "",
     val coverImageUrl: String = "",
     val songIds: List<String> = emptyList(),
+    @get:PropertyName("isPublished")
+    @field:PropertyName("isPublished")
+    val isPublished: Boolean = true,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@IgnoreExtraProperties
+data class VideoSong(
+    @DocumentId val id: String = "",
+    val title: String = "",
+    val artistName: String = "",
+    val youtubeUrl: String = "",
+    val youtubeVideoId: String = "",
+    val thumbnailUrl: String = "",
+    val genre: String = "",
+    val language: String = "",
+    val playlistId: String? = null,
+    val playlistName: String? = null,
+    @get:PropertyName("isPublished")
+    @field:PropertyName("isPublished")
+    val isPublished: Boolean = true,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@IgnoreExtraProperties
+data class VideoPlaylist(
+    @DocumentId val id: String = "",
+    val name: String = "",
+    val description: String = "",
+    val thumbnailUrl: String = "",
+    val videoIds: List<String> = emptyList(),
     @get:PropertyName("isPublished")
     @field:PropertyName("isPublished")
     val isPublished: Boolean = true,
@@ -195,6 +229,22 @@ data class UserListeningStats(
     val totalSongsPlayed: Int = 0,
     val activeDays: List<String> = emptyList(),
     val unlockedBadges: List<String> = emptyList(),
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@IgnoreExtraProperties
+data class AppReleaseConfig(
+    @DocumentId val id: String = "release",
+    val latestVersionCode: Int = 1,
+    val latestVersionName: String = "1.0.0",
+    val downloadUrl: String = "",
+    val releaseNotes: String = "",
+    @get:PropertyName("isMandatory")
+    @field:PropertyName("isMandatory")
+    val isMandatory: Boolean = false,
+    @get:PropertyName("isActive")
+    @field:PropertyName("isActive")
+    val isActive: Boolean = false,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 

@@ -56,6 +56,7 @@ object StreakAchievementEngine {
 
     const val DAILY_GOAL_MINUTES = 15
     const val DAILY_GOAL_MS = DAILY_GOAL_MINUTES * 60_000L
+    const val OFFLINE_UNLOCK_STREAK_DAYS = 30
 
     val ALL_ACHIEVEMENTS: List<AchievementDefinition> = listOf(
         AchievementDefinition(
@@ -133,7 +134,7 @@ object StreakAchievementEngine {
         AchievementDefinition(
             id = "streak_30",
             title = "Monthly Legend",
-            description = "Master a 30-day listening streak",
+            description = "Complete a 30-day continuous streak to unlock private in-app offline downloads",
             tier = AchievementTier.DIAMOND,
             targetValue = 30,
             unitLabel = "days"
@@ -196,6 +197,24 @@ object StreakAchievementEngine {
         todayKey: String = dateKeyForMillis()
     ): Long {
         return if (stats.todayDate == todayKey) stats.todayListenMs else 0L
+    }
+
+    /**
+     * Unlocks private in-app offline downloads once a listener completes a 30-day continuous streak.
+     */
+    fun isOfflineDownloadUnlocked(stats: UserListeningStats): Boolean {
+        return maxOf(stats.longestStreak, stats.currentStreak) >= OFFLINE_UNLOCK_STREAK_DAYS ||
+            stats.unlockedBadges.contains("streak_30")
+    }
+
+    fun offlineUnlockProgressDays(
+        stats: UserListeningStats,
+        todayKey: String = dateKeyForMillis(),
+        yesterdayKey: String = yesterdayKeyForMillis()
+    ): Int {
+        if (isOfflineDownloadUnlocked(stats)) return OFFLINE_UNLOCK_STREAK_DAYS
+        return maxOf(effectiveCurrentStreak(stats, todayKey, yesterdayKey), stats.longestStreak)
+            .coerceIn(0, OFFLINE_UNLOCK_STREAK_DAYS)
     }
 
     fun evaluateAchievements(

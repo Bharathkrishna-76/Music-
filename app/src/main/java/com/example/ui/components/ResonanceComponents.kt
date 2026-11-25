@@ -63,14 +63,21 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import android.net.Uri
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.R
+import com.example.domain.drive.DriveLinkParser
 import com.example.domain.model.Song
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.LocalNeumorphicColors
 import com.example.ui.theme.LocalReduceMotion
 import com.example.ui.theme.RoseFavourite
+import java.io.File
 import java.util.Locale
 
 @Composable
@@ -94,6 +101,19 @@ fun ResonanceArtwork(
         Brush.linearGradient(listOf(neu.borderHighlight, neu.darkShadow.copy(alpha = 0.25f)))
     }
 
+    val context = LocalContext.current
+    val normalizedPrimaryUrl = remember(imageUrl) {
+        val candidate = DriveLinkParser.normalizeImageUrl(imageUrl)
+        if (candidate != null && candidate.startsWith("file://", ignoreCase = true)) {
+            val localPath = Uri.parse(candidate).path
+            if (localPath != null && File(localPath).exists()) candidate else null
+        } else {
+            candidate
+        }
+    }
+    var activeModelUrl by remember(normalizedPrimaryUrl) { mutableStateOf(normalizedPrimaryUrl) }
+    var fallbackAttempts by remember(normalizedPrimaryUrl) { mutableStateOf(0) }
+
     Box(
         modifier = modifier
             .scale(scale)
@@ -101,7 +121,7 @@ fun ResonanceArtwork(
             .border(if (isPlayingActive) 1.6.dp else 0.85.dp, borderBrush, shape)
             .background(neu.surface)
     ) {
-        if (imageUrl.isNullOrBlank()) {
+        if (activeModelUrl.isNullOrBlank()) {
             Image(
                 painter = painterResource(id = R.drawable.img_cover_default),
                 contentDescription = contentDescription,
@@ -109,11 +129,26 @@ fun ResonanceArtwork(
                 modifier = Modifier.fillMaxSize()
             )
         } else {
+            val imageRequest = remember(activeModelUrl, context) {
+                ImageRequest.Builder(context)
+                    .data(activeModelUrl)
+                    .crossfade(true)
+                    .build()
+            }
             AsyncImage(
-                model = imageUrl,
+                model = imageRequest,
                 contentDescription = contentDescription,
                 placeholder = painterResource(id = R.drawable.img_cover_default),
                 error = painterResource(id = R.drawable.img_cover_default),
+                onError = {
+                    if (fallbackAttempts < 4) {
+                        val fallback = DriveLinkParser.fallbackImageUrlFor(activeModelUrl)
+                        if (!fallback.isNullOrBlank() && fallback != activeModelUrl) {
+                            fallbackAttempts += 1
+                            activeModelUrl = fallback
+                        }
+                    }
+                },
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )

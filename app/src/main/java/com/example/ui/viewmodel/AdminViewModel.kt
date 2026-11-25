@@ -1,16 +1,28 @@
 package com.example.ui.viewmodel
 
 import android.content.Context
+import android.content.Intent
+import android.content.IntentSender
 import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.remote.AudioMetadataUtil
+import com.example.data.remote.CompressedImageResult
+import com.example.data.remote.DriveApkUploadResult
+import com.example.data.remote.DriveAudioUploadResult
+import com.example.data.remote.DriveAuthResult
+import com.example.data.remote.DriveCoverUploadResult
+import com.example.data.remote.GoogleDriveAuthManager
+import com.example.data.remote.GoogleDriveUploadService
 import com.example.data.remote.MusicCatalogRepository
 import com.example.data.remote.unwrapFirestoreException
 import com.example.domain.drive.DriveLinkParser
 import com.example.domain.model.Album
+import com.example.domain.model.AppReleaseConfig
 import com.example.domain.model.Artist
 import com.example.domain.model.AudioQuality
+import com.example.domain.model.CatalogCoverEnricher
 import com.example.domain.model.FeaturedPlaylist
 import com.example.domain.model.PlayEvent
 import com.example.domain.model.PlaybackMode
@@ -19,7 +31,11 @@ import com.example.domain.model.SongSource
 import com.example.domain.model.UiState
 import com.example.domain.model.UserListeningStats
 import com.example.domain.model.UserProfile
+import com.example.domain.model.VideoPlaylist
+import com.example.domain.model.VideoSong
 import com.example.domain.streak.StreakAchievementEngine
+import com.example.domain.update.AppUpdateChecker
+import com.example.domain.youtube.YouTubeLinkParser
 import com.example.service.ReleaseNotificationHelper
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,8 +46,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import java.io.File
-import java.io.FileOutputStream
+import kotlin.math.roundToInt
 
 data class DailyWatchPoint(
     val dayKey: String,
@@ -95,19 +110,31 @@ data class AdminData(
     val albums: List<Album> = emptyList(),
     val artists: List<Artist> = emptyList(),
     val featuredPlaylists: List<FeaturedPlaylist> = emptyList(),
+    val videoSongs: List<VideoSong> = emptyList(),
+    val videoPlaylists: List<VideoPlaylist> = emptyList(),
     val stats: AdminDashboardStats = AdminDashboardStats(),
     val analytics: AdminAnalyticsData = AdminAnalyticsData()
 )
+
+sealed interface DriveUploadUiState {
+    data object Idle : DriveUploadUiState
+    data class InProgress(val label: String, val progress: Float? = null) : DriveUploadUiState
+    data class Success(val message: String) : DriveUploadUiState
+    data class Error(val message: String) : DriveUploadUiState
+}
 
 data class BatchTrackDraft(
     val id: String = java.util.UUID.randomUUID().toString(),
     val title: String = "",
     val driveInput: String = "",
-    val durationSeconds: Long = 180L
+    val durationSeconds: Long = 180L,
+    val localAudioUri: Uri? = null,
+    val localFileName: String? = null
 )
 
 class AdminViewModel(
-    private val catalogRepository: MusicCatalogRepository
+    private val catalogRepository: MusicCatalogRepository,
+    private val driveUploadService: GoogleDriveUploadService = GoogleDriveUploadService()
 ) : ViewModel() {
 
     private val _registeredUsersCount = MutableStateFlow(0)
@@ -119,6 +146,32 @@ class AdminViewModel(
 
     private val _batchUploadProgress = MutableStateFlow<String?>(null)
     val batchUploadProgress: StateFlow<String?> = _batchUploadProgress.asStateFlow()
+
+    private val _batchUploadFraction = MutableStateFlow<Float?>(null)
+    val batchUploadFraction: StateFlow<Float?> = _batchUploadFraction.asStateFlow()
+
+    private val _coverUploadState = MutableStateFlow<DriveUploadUiState>(DriveUploadUiState.Idle)
+    val coverUploadState: StateFlow<DriveUploadUiState> = _coverUploadState.asStateFlow()
+
+    private val _audioUploadState = MutableStateFlow<DriveUploadUiState>(DriveUploadUiState.Idle)
+    val audioUploadState: StateFlow<DriveUploadUiState> = _audioUploadState.asStateFlow()
+
+    private val _apkUploadState = MutableStateFlow<DriveUploadUiState>(DriveUploadUiState.Idle)
+    val apkUploadState: StateFlow<DriveUploadUiState> = _apkUploadState.asStateFlow()
+
+    private val _pendingDriveConsent = MutableStateFlow<IntentSender?>(null)
+    val pendingDriveConsent: StateFlow<IntentSender?> = _pendingDriveConsent.asStateFlow()
+
+    private var pendingDriveAction: (suspend (String) -> Unit)? = null
+    private var pendingDriveCancelCallback: ((String) -> Unit)? = null
+
+    val appReleaseConfig: StateFlow<AppReleaseConfig?> = catalogRepository.observeAppReleaseConfig()
+        .catch { emit(null) }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = null
+        )
 
     private val catalogGroupFlow = combine(
         catalogRepository.observeAllSongsAdmin(),
@@ -138,14 +191,29 @@ class AdminViewModel(
         AnalyticsBundle(playEvents, listeningStats, users, fallbackUserCount)
     }
 
+    private val videoGroupFlow = combine(
+        catalogRepository.observeAllVideoSongsAdmin().catch { emit(emptyList()) },
+        catalogRepository.observeAllVideoPlaylistsAdmin().catch { emit(emptyList()) }
+    ) { videos, videoPlaylists ->
+        videos to videoPlaylists
+    }
+
     val adminState: StateFlow<UiState<AdminData>> = combine(
         catalogGroupFlow,
-        analyticsGroupFlow
-    ) { catalog, rawAnalytics ->
-        val songs = catalog.songs
-        val albums = catalog.albums
-        val artists = catalog.artists
-        val playlists = catalog.playlists
+        analyticsGroupFlow,
+        videoGroupFlow
+    ) { catalog, rawAnalytics, videoBundle ->
+        val enriched = CatalogCoverEnricher.enrich(
+            songs = catalog.songs,
+            albums = catalog.albums,
+            artists = catalog.artists,
+            featuredPlaylists = catalog.playlists
+        )
+        val songs = enriched.songs
+        val albums = enriched.albums
+        val artists = enriched.artists
+        val playlists = enriched.featuredPlaylists
+        val (videoSongs, videoPlaylists) = videoBundle
         val analytics = computeAnalytics(
             songs = songs,
             playEvents = rawAnalytics.playEvents,
@@ -163,6 +231,8 @@ class AdminViewModel(
                 albums = albums,
                 artists = artists,
                 featuredPlaylists = playlists,
+                videoSongs = videoSongs,
+                videoPlaylists = videoPlaylists,
                 stats = AdminDashboardStats(
                     totalSongs = songs.size,
                     publishedSongs = songs.count { it.isPublished },
@@ -433,23 +503,240 @@ class AdminViewModel(
         }
     }
 
-    fun copyPickedCoverImageToAppStorage(context: Context, uri: Uri): String? {
-        return runCatching {
-            val mime = context.contentResolver.getType(uri)?.lowercase() ?: "image/jpeg"
-            val ext = when {
-                mime.contains("png") -> "png"
-                mime.contains("webp") -> "webp"
-                else -> "jpg"
+    fun resetUploadStates() {
+        _coverUploadState.value = DriveUploadUiState.Idle
+        _audioUploadState.value = DriveUploadUiState.Idle
+    }
+
+    /**
+     * Executes [action] with a valid Google Drive OAuth2 access token. If user consent is required,
+     * emits [pendingDriveConsent] and automatically resumes [action] once consent completes.
+     */
+    private fun runWithDriveToken(
+        context: Context,
+        onError: (String) -> Unit,
+        action: suspend (accessToken: String) -> Unit
+    ) {
+        viewModelScope.launch {
+            val cached = driveUploadService.getValidCachedToken()
+            if (!cached.isNullOrBlank()) {
+                action(cached)
+                return@launch
             }
-            val coversDir = File(context.filesDir, "admin_covers").apply { mkdirs() }
-            val outFile = File(coversDir, "cover_${System.currentTimeMillis()}.$ext")
-            context.contentResolver.openInputStream(uri)?.use { input ->
-                FileOutputStream(outFile).use { output ->
-                    input.copyTo(output)
+            when (val auth = GoogleDriveAuthManager.requestAccessToken(context)) {
+                is DriveAuthResult.Authorized -> {
+                    driveUploadService.cacheAccessToken(auth.accessToken)
+                    action(auth.accessToken)
+                }
+                is DriveAuthResult.NeedsUserConsent -> {
+                    pendingDriveAction = action
+                    pendingDriveCancelCallback = onError
+                    _pendingDriveConsent.value = auth.intentSender
+                }
+                is DriveAuthResult.Failed -> {
+                    onError(auth.message)
                 }
             }
-            Uri.fromFile(outFile).toString()
-        }.getOrNull()
+        }
+    }
+
+    fun onDriveConsentResult(context: Context, resultOk: Boolean, data: Intent?) {
+        _pendingDriveConsent.value = null
+        val action = pendingDriveAction
+        val cancelCb = pendingDriveCancelCallback
+        pendingDriveAction = null
+        pendingDriveCancelCallback = null
+
+        if (!resultOk || data == null) {
+            cancelCb?.invoke("Google Drive authorization was cancelled.")
+            return
+        }
+
+        when (val result = GoogleDriveAuthManager.extractTokenFromConsentResult(context, data)) {
+            is DriveAuthResult.Authorized -> {
+                driveUploadService.cacheAccessToken(result.accessToken)
+                if (action != null) {
+                    viewModelScope.launch { action(result.accessToken) }
+                }
+            }
+            is DriveAuthResult.Failed -> {
+                cancelCb?.invoke(result.message)
+            }
+            is DriveAuthResult.NeedsUserConsent -> {
+                cancelCb?.invoke("Additional Google Drive confirmation is required. Please try again.")
+            }
+        }
+    }
+
+    fun clearPendingDriveConsent() {
+        _pendingDriveConsent.value = null
+    }
+
+    /**
+     * Uploads already-cropped & compressed JPEG bytes directly to Google Drive so temporary
+     * Android Photo Picker URI permissions never expire across OAuth consent screens.
+     */
+    fun uploadPreCompressedCoverToDrive(
+        context: Context,
+        compressed: CompressedImageResult,
+        labelPrefix: String = "cover",
+        onUploaded: (DriveCoverUploadResult) -> Unit
+    ) {
+        _coverUploadState.value = DriveUploadUiState.InProgress("Uploading cropped artwork to Google Drive...")
+        runWithDriveToken(
+            context = context,
+            onError = { msg ->
+                _coverUploadState.value = DriveUploadUiState.Error(msg)
+                _statusMessage.value = msg
+            }
+        ) { token ->
+            runCatching {
+                driveUploadService.uploadCompressedCoverBytes(
+                    accessToken = token,
+                    compressed = compressed,
+                    labelPrefix = labelPrefix
+                )
+            }.onSuccess { result ->
+                _coverUploadState.value = DriveUploadUiState.Success(result.savingsLabel)
+                onUploaded(result)
+            }.onFailure { err ->
+                val message = err.localizedMessage ?: "Failed to upload cropped cover image to Drive."
+                _coverUploadState.value = DriveUploadUiState.Error(message)
+                _statusMessage.value = message
+            }
+        }
+    }
+
+    /**
+     * Automatically compresses the selected image (<= 1024px, EXIF-corrected JPEG) and uploads it
+     * directly to the admin's Google Drive ("Resonance Studio/Covers") with public reader access.
+     * Returns a public HTTPS URL that displays reliably on every listener phone.
+     */
+    fun uploadCoverImageToDrive(
+        context: Context,
+        imageUri: Uri,
+        labelPrefix: String = "cover",
+        onUploaded: (DriveCoverUploadResult) -> Unit
+    ) {
+        _coverUploadState.value = DriveUploadUiState.InProgress("Compressing & uploading image to Google Drive...")
+        runWithDriveToken(
+            context = context,
+            onError = { msg ->
+                _coverUploadState.value = DriveUploadUiState.Error(msg)
+                _statusMessage.value = msg
+            }
+        ) { token ->
+            runCatching {
+                driveUploadService.uploadCompressedCoverImage(
+                    context = context.applicationContext,
+                    accessToken = token,
+                    imageUri = imageUri,
+                    labelPrefix = labelPrefix
+                )
+            }.onSuccess { result ->
+                _coverUploadState.value = DriveUploadUiState.Success(result.savingsLabel)
+                onUploaded(result)
+            }.onFailure { err ->
+                val message = err.localizedMessage ?: "Failed to compress and upload cover image to Drive."
+                _coverUploadState.value = DriveUploadUiState.Error(message)
+                _statusMessage.value = message
+            }
+        }
+    }
+
+    /**
+     * Directly uploads a picked device audio file to the admin's Google Drive ("Resonance Studio/Audio")
+     * using resumable chunked upload with live progress and automatic public reader sharing.
+     */
+    fun uploadAudioFileToDrive(
+        context: Context,
+        audioUri: Uri,
+        onUploaded: (DriveAudioUploadResult) -> Unit
+    ) {
+        _audioUploadState.value = DriveUploadUiState.InProgress("Preparing audio upload to Google Drive...", 0.02f)
+        runWithDriveToken(
+            context = context,
+            onError = { msg ->
+                _audioUploadState.value = DriveUploadUiState.Error(msg)
+                _statusMessage.value = msg
+            }
+        ) { token ->
+            runCatching {
+                driveUploadService.uploadAudioFile(
+                    context = context.applicationContext,
+                    accessToken = token,
+                    audioUri = audioUri,
+                    onProgress = { fraction ->
+                        val pct = (fraction * 100f).roundToInt().coerceIn(0, 100)
+                        _audioUploadState.value = DriveUploadUiState.InProgress(
+                            label = "Uploading audio to Google Drive... $pct%",
+                            progress = fraction
+                        )
+                    }
+                )
+            }.onSuccess { result ->
+                _audioUploadState.value = DriveUploadUiState.Success(
+                    "Uploaded \"${result.fileName}\" to Drive • Ready to stream on all phones"
+                )
+                onUploaded(result)
+            }.onFailure { err ->
+                val message = err.localizedMessage ?: "Failed to upload audio file to Google Drive."
+                _audioUploadState.value = DriveUploadUiState.Error(message)
+                _statusMessage.value = message
+            }
+        }
+    }
+
+    /**
+     * Inspects multiple device audio files picked via SAF so they can be queued in BatchSongUploadSheet
+     * with auto-detected titles and real durations before uploading to Drive.
+     */
+    fun inspectLocalAudioFiles(
+        context: Context,
+        uris: List<Uri>,
+        onInspected: (List<BatchTrackDraft>) -> Unit
+    ) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            val drafts = mutableListOf<BatchTrackDraft>()
+            var skippedCount = 0
+            for (uri in uris) {
+                runCatching {
+                    AudioMetadataUtil.inspectAudioUri(context.applicationContext, uri)
+                }.onSuccess { meta ->
+                    drafts.add(
+                        BatchTrackDraft(
+                            title = meta.suggestedTitle,
+                            driveInput = "",
+                            durationSeconds = meta.durationSeconds,
+                            localAudioUri = uri,
+                            localFileName = meta.displayName
+                        )
+                    )
+                }.onFailure {
+                    skippedCount++
+                }
+            }
+            if (skippedCount > 0) {
+                _statusMessage.value = "$skippedCount file(s) skipped (unsupported audio format or over 250 MB)."
+            }
+            if (drafts.isNotEmpty()) {
+                onInspected(drafts)
+            }
+        }
+    }
+
+    private fun sanitizePublicCoverUrl(rawUrl: String): Pair<String?, String?> {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isEmpty()) return "" to null
+        if (DriveLinkParser.isLocalDeviceUri(trimmed)) {
+            return null to "Local phone image paths won't show on other mobiles. Tap 'Choose Cover Art' to auto-compress & upload to Google Drive."
+        }
+        val normalized = DriveLinkParser.normalizeImageUrl(trimmed)
+        if (normalized.isNullOrBlank()) {
+            return null to "Cover image must be a valid HTTPS URL or uploaded to Google Drive."
+        }
+        return normalized to null
     }
 
     suspend fun loadExistingDriveId(songId: String): String {
@@ -463,6 +750,7 @@ class AdminViewModel(
         artist: Artist,
         album: Album?,
         genre: String,
+        language: String = "",
         driveInput: String,
         coverImageUrl: String,
         durationSeconds: Long,
@@ -470,6 +758,8 @@ class AdminViewModel(
         isPublished: Boolean,
         isFeatured: Boolean,
         downloadAllowed: Boolean,
+        selectedPlaylistIds: Collection<String> = emptyList(),
+        allFeaturedPlaylists: List<FeaturedPlaylist> = emptyList(),
         onSaved: () -> Unit
     ) {
         if (title.isBlank()) {
@@ -482,7 +772,22 @@ class AdminViewModel(
             return
         }
 
-        val resolvedCover = coverImageUrl.trim().ifBlank { album?.coverImageUrl?.trim().orEmpty() }
+        val (sanitizedSongCover, coverErr) = sanitizePublicCoverUrl(coverImageUrl)
+        if (coverErr != null) {
+            _statusMessage.value = coverErr
+            return
+        }
+        val albumFallbackCover = album?.coverImageUrl
+            ?.takeUnless { DriveLinkParser.isLocalDeviceUri(it) }
+            ?.let { DriveLinkParser.normalizeImageUrl(it) }
+            .orEmpty()
+        val artistFallbackCover = artist.photoUrl
+            .takeUnless { DriveLinkParser.isLocalDeviceUri(it) }
+            ?.let { DriveLinkParser.normalizeImageUrl(it) }
+            .orEmpty()
+        val resolvedCover = sanitizedSongCover.orEmpty()
+            .ifBlank { albumFallbackCover }
+            .ifBlank { artistFallbackCover }
 
         val songToSave = (existingSong ?: Song()).copy(
             title = title.trim(),
@@ -491,6 +796,7 @@ class AdminViewModel(
             albumId = album?.id,
             albumTitle = album?.title,
             genre = genre.ifBlank { artist.genre }.ifBlank { "Original" },
+            language = language.trim().take(40),
             coverImageUrl = resolvedCover,
             durationMs = (durationSeconds * 1000L).coerceAtLeast(0L),
             lyrics = lyrics,
@@ -510,7 +816,31 @@ class AdminViewModel(
 
         _isSaving.value = true
         viewModelScope.launch {
-            runCatching { catalogRepository.saveSongWithSource(songToSave, sourceToSave) }
+            runCatching {
+                val savedSongId = catalogRepository.saveSongWithSource(songToSave, sourceToSave)
+                // Sync Featured Playlist assignments if playlists were provided
+                if (allFeaturedPlaylists.isNotEmpty()) {
+                    val targetSet = selectedPlaylistIds.toSet()
+                    allFeaturedPlaylists.forEach { fp ->
+                        val currentlyContains = fp.songIds.contains(savedSongId)
+                        val shouldContain = targetSet.contains(fp.id)
+                        if (shouldContain && !currentlyContains) {
+                            val plCover = fp.coverImageUrl.ifBlank { resolvedCover }
+                            catalogRepository.saveFeaturedPlaylist(
+                                fp.copy(
+                                    coverImageUrl = plCover,
+                                    songIds = (fp.songIds + savedSongId).distinct()
+                                )
+                            )
+                        } else if (!shouldContain && currentlyContains && existingSong != null) {
+                            catalogRepository.saveFeaturedPlaylist(
+                                fp.copy(songIds = fp.songIds.filterNot { it == savedSongId })
+                            )
+                        }
+                    }
+                }
+                savedSongId
+            }
                 .onSuccess { savedSongId ->
                     if (isPublished && existingSong?.isPublished != true) {
                         ReleaseNotificationHelper.notifyNewRelease(
@@ -540,35 +870,78 @@ class AdminViewModel(
         artist: Artist,
         existingAlbum: Album?,
         newAlbumTitle: String?,
+        newAlbumReleaseDate: String = "2026",
         targetPlaylist: FeaturedPlaylist?,
+        newPlaylistName: String? = null,
         genre: String,
+        language: String = "",
         sharedCoverUrl: String,
         isPublished: Boolean,
         downloadAllowed: Boolean,
         onCompleted: () -> Unit
     ) {
-        val validEntries = drafts.mapNotNull { draft ->
-            val parsed = DriveLinkParser.extractAndValidate(draft.driveInput)
-            if (draft.title.isNotBlank() && parsed is DriveLinkParser.ParseResult.Valid) {
-                draft to parsed.fileId
-            } else {
-                null
-            }
+        val candidateDrafts = drafts.filter { draft ->
+            draft.title.isNotBlank() && (
+                draft.localAudioUri != null ||
+                    DriveLinkParser.extractAndValidate(draft.driveInput) is DriveLinkParser.ParseResult.Valid
+                )
         }
-        if (validEntries.isEmpty()) {
-            _statusMessage.value = "Add at least one valid track title and Google Drive link."
+        if (candidateDrafts.isEmpty()) {
+            _statusMessage.value = "Pick at least one audio file or enter a valid title and Google Drive link."
             return
         }
 
-        _isSaving.value = true
-        _batchUploadProgress.value = "Preparing ${validEntries.size} tracks..."
+        val (sanitizedSharedCover, coverErr) = sanitizePublicCoverUrl(sharedCoverUrl)
+        if (coverErr != null) {
+            _statusMessage.value = coverErr
+            return
+        }
+        val cleanCover = sanitizedSharedCover.orEmpty()
 
-        viewModelScope.launch {
+        val needsDriveUpload = candidateDrafts.any {
+            it.localAudioUri != null &&
+                DriveLinkParser.extractAndValidate(it.driveInput) !is DriveLinkParser.ParseResult.Valid
+        }
+
+        val executePublish: suspend (accessToken: String?) -> Unit = { accessToken ->
+            _isSaving.value = true
+            _batchUploadProgress.value = "Preparing ${candidateDrafts.size} track(s)..."
+            _batchUploadFraction.value = 0f
+
             runCatching {
                 val resolvedGenre = genre.ifBlank { artist.genre }.ifBlank { "Original" }
-                val cleanCover = sharedCoverUrl.trim()
+                val resolvedLanguage = language.trim().take(40)
 
-                // Optionally auto-create a brand new album for this song group
+                // Step 1: Upload any local device audio files directly to Google Drive first
+                val resolvedEntries = mutableListOf<Pair<BatchTrackDraft, String>>()
+                val totalCount = candidateDrafts.size
+                candidateDrafts.forEachIndexed { idx, draft ->
+                    val existingParsed = DriveLinkParser.extractAndValidate(draft.driveInput)
+                    if (existingParsed is DriveLinkParser.ParseResult.Valid) {
+                        resolvedEntries.add(draft to existingParsed.fileId)
+                    } else if (draft.localAudioUri != null) {
+                        val token = accessToken
+                            ?: throw IllegalStateException("Google Drive authorization is required to upload audio files.")
+                        val uploaded = driveUploadService.uploadAudioFile(
+                            context = context.applicationContext,
+                            accessToken = token,
+                            audioUri = draft.localAudioUri,
+                            onProgress = { fileFrac ->
+                                val pct = (fileFrac * 100f).roundToInt().coerceIn(0, 100)
+                                _batchUploadProgress.value =
+                                    "Uploading ${idx + 1}/$totalCount to Drive: ${draft.title.trim()} ($pct%)"
+                                _batchUploadFraction.value = ((idx + fileFrac) / totalCount.toFloat()).coerceIn(0f, 0.92f)
+                            }
+                        )
+                        val updatedDraft = draft.copy(
+                            driveInput = uploaded.fileId,
+                            durationSeconds = if (draft.durationSeconds > 0L) draft.durationSeconds else uploaded.durationSeconds
+                        )
+                        resolvedEntries.add(updatedDraft to uploaded.fileId)
+                    }
+                }
+
+                // Step 2: Optionally auto-create a brand new album for this song group
                 val resolvedAlbum: Album? = if (!newAlbumTitle.isNullOrBlank()) {
                     _batchUploadProgress.value = "Creating album \"${newAlbumTitle.trim()}\"..."
                     val newAlbum = Album(
@@ -576,7 +949,7 @@ class AdminViewModel(
                         artistId = artist.id,
                         artistName = artist.name,
                         coverImageUrl = cleanCover,
-                        releaseDate = "2026",
+                        releaseDate = newAlbumReleaseDate.trim().ifBlank { "2026" },
                         genre = resolvedGenre,
                         isPublished = true
                     )
@@ -586,11 +959,22 @@ class AdminViewModel(
                     existingAlbum
                 }
 
-                val coverForTracks = cleanCover.ifBlank { resolvedAlbum?.coverImageUrl?.trim().orEmpty() }
+                val albumFallbackCover = resolvedAlbum?.coverImageUrl
+                    ?.takeUnless { DriveLinkParser.isLocalDeviceUri(it) }
+                    ?.let { DriveLinkParser.normalizeImageUrl(it) }
+                    .orEmpty()
+                val artistFallbackCover = artist.photoUrl
+                    .takeUnless { DriveLinkParser.isLocalDeviceUri(it) }
+                    ?.let { DriveLinkParser.normalizeImageUrl(it) }
+                    .orEmpty()
+                val coverForTracks = cleanCover
+                    .ifBlank { albumFallbackCover }
+                    .ifBlank { artistFallbackCover }
                 val uploadedSongIds = mutableListOf<String>()
 
-                validEntries.forEachIndexed { index, (draft, driveFileId) ->
-                    _batchUploadProgress.value = "Uploading ${index + 1} of ${validEntries.size}: ${draft.title.trim()}..."
+                resolvedEntries.forEachIndexed { index, (draft, driveFileId) ->
+                    _batchUploadProgress.value = "Publishing ${index + 1} of ${resolvedEntries.size}: ${draft.title.trim()}..."
+                    _batchUploadFraction.value = 0.92f + (0.08f * ((index + 1).toFloat() / resolvedEntries.size.toFloat()))
                     val song = Song(
                         title = draft.title.trim(),
                         artistId = artist.id,
@@ -598,6 +982,7 @@ class AdminViewModel(
                         albumId = resolvedAlbum?.id,
                         albumTitle = resolvedAlbum?.title,
                         genre = resolvedGenre,
+                        language = resolvedLanguage,
                         coverImageUrl = coverForTracks,
                         durationMs = (draft.durationSeconds * 1000L).coerceAtLeast(0L),
                         isPublished = isPublished,
@@ -614,15 +999,34 @@ class AdminViewModel(
                     uploadedSongIds.add(savedId)
                 }
 
-                // Optionally append all uploaded tracks to the selected Featured Playlist
-                if (targetPlaylist != null && uploadedSongIds.isNotEmpty()) {
+                // Step 3: Optionally create a new Featured Playlist or append to an existing Featured Playlist
+                var resolvedPlaylistName: String? = null
+                if (!newPlaylistName.isNullOrBlank() && uploadedSongIds.isNotEmpty()) {
+                    _batchUploadProgress.value = "Creating playlist \"${newPlaylistName.trim()}\"..."
+                    val newFp = FeaturedPlaylist(
+                        name = newPlaylistName.trim(),
+                        description = if (resolvedLanguage.isNotBlank()) "$resolvedLanguage • $resolvedGenre mix" else "$resolvedGenre collection",
+                        coverImageUrl = coverForTracks,
+                        songIds = uploadedSongIds,
+                        isPublished = true
+                    )
+                    catalogRepository.saveFeaturedPlaylist(newFp)
+                    resolvedPlaylistName = newFp.name
+                } else if (targetPlaylist != null && uploadedSongIds.isNotEmpty()) {
                     _batchUploadProgress.value = "Updating playlist \"${targetPlaylist.name}\"..."
                     val mergedIds = (targetPlaylist.songIds + uploadedSongIds).distinct()
-                    catalogRepository.saveFeaturedPlaylist(targetPlaylist.copy(songIds = mergedIds))
+                    val updatedCover = targetPlaylist.coverImageUrl.ifBlank { coverForTracks }
+                    catalogRepository.saveFeaturedPlaylist(
+                        targetPlaylist.copy(
+                            coverImageUrl = updatedCover,
+                            songIds = mergedIds
+                        )
+                    )
+                    resolvedPlaylistName = targetPlaylist.name
                 }
 
                 val groupLabel = resolvedAlbum?.title
-                    ?: targetPlaylist?.name
+                    ?: resolvedPlaylistName
                     ?: artist.name
 
                 if (isPublished) {
@@ -633,13 +1037,25 @@ class AdminViewModel(
                     )
                 }
 
-                _statusMessage.value = "Uploaded ${uploadedSongIds.size} tracks to $groupLabel."
+                _statusMessage.value = "Uploaded ${uploadedSongIds.size} track(s) to $groupLabel."
                 onCompleted()
             }.onFailure { err ->
                 _statusMessage.value = err.localizedMessage ?: "Group upload failed."
             }
             _batchUploadProgress.value = null
+            _batchUploadFraction.value = null
             _isSaving.value = false
+        }
+
+        if (needsDriveUpload) {
+            runWithDriveToken(
+                context = context,
+                onError = { msg -> _statusMessage.value = msg }
+            ) { token ->
+                executePublish(token)
+            }
+        } else {
+            viewModelScope.launch { executePublish(null) }
         }
     }
 
@@ -673,10 +1089,15 @@ class AdminViewModel(
             _statusMessage.value = "Artist name is required."
             return
         }
+        val (sanitizedPhoto, photoErr) = sanitizePublicCoverUrl(photoUrl)
+        if (photoErr != null) {
+            _statusMessage.value = photoErr
+            return
+        }
         val artistToSave = (existingArtist ?: Artist()).copy(
             name = name.trim(),
             biography = biography.trim(),
-            photoUrl = photoUrl.trim(),
+            photoUrl = sanitizedPhoto.orEmpty(),
             genre = genre.ifBlank { "Original" },
             isPublished = true
         )
@@ -702,17 +1123,22 @@ class AdminViewModel(
         releaseDate: String,
         genre: String,
         existingAlbum: Album? = null,
-        onSaved: () -> Unit = {}
+        onSaved: (Album) -> Unit = {}
     ) {
         if (title.isBlank()) {
             _statusMessage.value = "Album title is required."
+            return
+        }
+        val (sanitizedCover, coverErr) = sanitizePublicCoverUrl(coverImageUrl)
+        if (coverErr != null) {
+            _statusMessage.value = coverErr
             return
         }
         val albumToSave = (existingAlbum ?: Album()).copy(
             title = title.trim(),
             artistId = artist.id,
             artistName = artist.name,
-            coverImageUrl = coverImageUrl.trim(),
+            coverImageUrl = sanitizedCover.orEmpty(),
             releaseDate = releaseDate.ifBlank { "2026" },
             genre = genre.ifBlank { artist.genre }.ifBlank { "Original" },
             isPublished = true
@@ -720,7 +1146,7 @@ class AdminViewModel(
         _isSaving.value = true
         viewModelScope.launch {
             runCatching { catalogRepository.saveAlbum(albumToSave) }
-                .onSuccess {
+                .onSuccess { savedId ->
                     if (existingAlbum == null) {
                         ReleaseNotificationHelper.notifyNewRelease(
                             context = context,
@@ -729,7 +1155,7 @@ class AdminViewModel(
                         )
                     }
                     _statusMessage.value = "Album \"${albumToSave.title}\" saved."
-                    onSaved()
+                    onSaved(albumToSave.copy(id = savedId))
                 }
                 .onFailure {
                     _statusMessage.value = it.localizedMessage ?: "Failed to save album."
@@ -745,23 +1171,28 @@ class AdminViewModel(
         coverImageUrl: String,
         songIds: List<String>,
         existingPlaylist: FeaturedPlaylist? = null,
-        onSaved: () -> Unit = {}
+        onSaved: (FeaturedPlaylist) -> Unit = {}
     ) {
         if (name.isBlank()) {
             _statusMessage.value = "Playlist name is required."
             return
         }
+        val (sanitizedCover, coverErr) = sanitizePublicCoverUrl(coverImageUrl)
+        if (coverErr != null) {
+            _statusMessage.value = coverErr
+            return
+        }
         val playlistToSave = (existingPlaylist ?: FeaturedPlaylist()).copy(
             name = name.trim(),
             description = description.trim(),
-            coverImageUrl = coverImageUrl.trim(),
+            coverImageUrl = sanitizedCover.orEmpty(),
             songIds = songIds,
             isPublished = true
         )
         _isSaving.value = true
         viewModelScope.launch {
             runCatching { catalogRepository.saveFeaturedPlaylist(playlistToSave) }
-                .onSuccess {
+                .onSuccess { savedId ->
                     if (existingPlaylist == null) {
                         ReleaseNotificationHelper.notifyNewRelease(
                             context = context,
@@ -770,7 +1201,7 @@ class AdminViewModel(
                         )
                     }
                     _statusMessage.value = "Playlist \"${playlistToSave.name}\" saved."
-                    onSaved()
+                    onSaved(playlistToSave.copy(id = savedId))
                 }
                 .onFailure {
                     _statusMessage.value = it.localizedMessage ?: "Failed to save featured playlist."
@@ -801,6 +1232,253 @@ class AdminViewModel(
                 .onSuccess { _statusMessage.value = "Playlist removed." }
                 .onFailure { _statusMessage.value = it.localizedMessage ?: "Delete failed." }
         }
+    }
+
+    fun saveVideoSong(
+        context: Context,
+        existingVideo: VideoSong?,
+        youtubeInput: String,
+        title: String,
+        artistName: String,
+        genre: String,
+        language: String,
+        customThumbnailUrl: String,
+        selectedPlaylist: VideoPlaylist?,
+        allVideoPlaylists: List<VideoPlaylist>,
+        isPublished: Boolean,
+        onSaved: () -> Unit
+    ) {
+        val parsed = YouTubeLinkParser.extractAndValidate(youtubeInput)
+        if (parsed !is YouTubeLinkParser.ParseResult.Valid) {
+            _statusMessage.value = (parsed as YouTubeLinkParser.ParseResult.Invalid).reason
+            return
+        }
+        if (title.isBlank()) {
+            _statusMessage.value = "Video title is required."
+            return
+        }
+        val cleanArtist = artistName.trim().ifBlank { "Resonance Channel" }
+        val resolvedThumbnail = customThumbnailUrl.trim()
+            .takeIf { it.startsWith("https://") || it.startsWith("http://") }
+            ?: parsed.thumbnailUrl
+
+        val videoToSave = (existingVideo ?: VideoSong()).copy(
+            title = title.trim().take(160),
+            artistName = cleanArtist.take(120),
+            youtubeUrl = parsed.canonicalUrl,
+            youtubeVideoId = parsed.videoId,
+            thumbnailUrl = resolvedThumbnail,
+            genre = genre.trim().ifBlank { "Music Video" }.take(60),
+            language = language.trim().take(40),
+            playlistId = selectedPlaylist?.id?.takeIf { it.isNotBlank() },
+            playlistName = selectedPlaylist?.name?.takeIf { it.isNotBlank() },
+            isPublished = isPublished
+        )
+
+        _isSaving.value = true
+        viewModelScope.launch {
+            runCatching {
+                val savedId = catalogRepository.saveVideoSong(videoToSave)
+                // Sync video playlist membership (add to selected, remove from previous if changed)
+                val previousPlaylistId = existingVideo?.playlistId
+                if (selectedPlaylist != null && selectedPlaylist.id.isNotBlank()) {
+                    val freshTarget = allVideoPlaylists.firstOrNull { it.id == selectedPlaylist.id } ?: selectedPlaylist
+                    val updatedIds = (freshTarget.videoIds + savedId).distinct()
+                    val updatedThumb = freshTarget.thumbnailUrl.ifBlank { resolvedThumbnail }
+                    if (updatedIds != freshTarget.videoIds || updatedThumb != freshTarget.thumbnailUrl) {
+                        catalogRepository.saveVideoPlaylist(
+                            freshTarget.copy(videoIds = updatedIds, thumbnailUrl = updatedThumb)
+                        )
+                    }
+                }
+                if (!previousPlaylistId.isNullOrBlank() && previousPlaylistId != selectedPlaylist?.id) {
+                    val prev = allVideoPlaylists.firstOrNull { it.id == previousPlaylistId }
+                    if (prev != null && prev.videoIds.contains(savedId)) {
+                        catalogRepository.saveVideoPlaylist(
+                            prev.copy(videoIds = prev.videoIds.filterNot { it == savedId })
+                        )
+                    }
+                }
+                savedId
+            }.onSuccess {
+                if (isPublished && existingVideo?.isPublished != true) {
+                    ReleaseNotificationHelper.notifyNewRelease(
+                        context = context,
+                        title = "New Video Song",
+                        body = "${videoToSave.title} — ${videoToSave.artistName}"
+                    )
+                }
+                _statusMessage.value = if (isPublished) {
+                    "Video \"${videoToSave.title}\" published live."
+                } else {
+                    "Video \"${videoToSave.title}\" saved as draft."
+                }
+                onSaved()
+            }.onFailure { err ->
+                _statusMessage.value = err.localizedMessage ?: "Failed to save video song."
+            }
+            _isSaving.value = false
+        }
+    }
+
+    fun toggleVideoSongPublished(video: VideoSong) {
+        viewModelScope.launch {
+            runCatching { catalogRepository.setVideoSongPublished(video, !video.isPublished) }
+                .onSuccess {
+                    _statusMessage.value = if (!video.isPublished) "Published \"${video.title}\"" else "Moved \"${video.title}\" to drafts"
+                }
+                .onFailure { _statusMessage.value = it.localizedMessage ?: "Update failed." }
+        }
+    }
+
+    fun deleteVideoSong(videoId: String) {
+        viewModelScope.launch {
+            runCatching { catalogRepository.deleteVideoSong(videoId) }
+                .onSuccess { _statusMessage.value = "Video song removed." }
+                .onFailure { _statusMessage.value = it.localizedMessage ?: "Delete failed." }
+        }
+    }
+
+    fun saveVideoPlaylist(
+        name: String,
+        description: String,
+        thumbnailUrl: String,
+        videoIds: List<String>,
+        existingPlaylist: VideoPlaylist? = null,
+        onSaved: (VideoPlaylist) -> Unit = {}
+    ) {
+        if (name.isBlank()) {
+            _statusMessage.value = "Video playlist name is required."
+            return
+        }
+        val cleanThumb = thumbnailUrl.trim()
+            .takeIf { it.isBlank() || it.startsWith("https://") || it.startsWith("http://") }
+            .orEmpty()
+        val playlistToSave = (existingPlaylist ?: VideoPlaylist()).copy(
+            name = name.trim().take(120),
+            description = description.trim().take(500),
+            thumbnailUrl = cleanThumb,
+            videoIds = videoIds.distinct(),
+            isPublished = true
+        )
+        _isSaving.value = true
+        viewModelScope.launch {
+            runCatching { catalogRepository.saveVideoPlaylist(playlistToSave) }
+                .onSuccess { savedId ->
+                    _statusMessage.value = "Video playlist \"${playlistToSave.name}\" saved."
+                    onSaved(playlistToSave.copy(id = savedId))
+                }
+                .onFailure { err ->
+                    _statusMessage.value = err.localizedMessage ?: "Failed to save video playlist."
+                }
+            _isSaving.value = false
+        }
+    }
+
+    fun deleteVideoPlaylist(playlistId: String) {
+        viewModelScope.launch {
+            runCatching { catalogRepository.deleteVideoPlaylist(playlistId) }
+                .onSuccess { _statusMessage.value = "Video playlist removed." }
+                .onFailure { _statusMessage.value = it.localizedMessage ?: "Delete failed." }
+        }
+    }
+
+    fun saveAppReleaseConfig(
+        latestVersionCode: Int,
+        latestVersionName: String,
+        downloadUrl: String,
+        releaseNotes: String,
+        isMandatory: Boolean,
+        isActive: Boolean,
+        onSaved: () -> Unit = {}
+    ) {
+        if (latestVersionCode < 1) {
+            _statusMessage.value = "Version code must be 1 or greater."
+            return
+        }
+        val cleanName = latestVersionName.trim()
+        if (cleanName.isBlank()) {
+            _statusMessage.value = "Version name is required (e.g. 1.5.0)."
+            return
+        }
+        val normalizedUrl = AppUpdateChecker.resolveDirectDownloadUrl(downloadUrl)
+        if (isActive && normalizedUrl == null) {
+            _statusMessage.value = "Enter a valid https:// update link (Drive, Play Store, or release URL)."
+            return
+        }
+
+        val config = AppReleaseConfig(
+            id = "release",
+            latestVersionCode = latestVersionCode,
+            latestVersionName = cleanName.take(40),
+            downloadUrl = normalizedUrl ?: downloadUrl.trim().take(1000),
+            releaseNotes = releaseNotes.trim().take(2000),
+            isMandatory = isMandatory,
+            isActive = isActive
+        )
+
+        _isSaving.value = true
+        viewModelScope.launch {
+            runCatching { catalogRepository.saveAppReleaseConfig(config) }
+                .onSuccess {
+                    _statusMessage.value = if (isActive) {
+                        "App update v$cleanName (Build $latestVersionCode) published! Older installs will auto-prompt on launch."
+                    } else {
+                        "App update prompt paused (inactive)."
+                    }
+                    onSaved()
+                }
+                .onFailure { err ->
+                    _statusMessage.value = err.localizedMessage ?: "Failed to save app update configuration."
+                }
+            _isSaving.value = false
+        }
+    }
+
+    fun uploadApkReleaseToDrive(
+        context: Context,
+        apkUri: Uri,
+        onUploaded: (DriveApkUploadResult) -> Unit
+    ) {
+        _apkUploadState.value = DriveUploadUiState.InProgress("Preparing APK upload to Google Drive...", 0.02f)
+        runWithDriveToken(
+            context = context,
+            onError = { msg ->
+                _apkUploadState.value = DriveUploadUiState.Error(msg)
+                _statusMessage.value = msg
+            }
+        ) { token ->
+            runCatching {
+                driveUploadService.uploadApkReleaseFile(
+                    context = context.applicationContext,
+                    accessToken = token,
+                    apkUri = apkUri,
+                    onProgress = { fraction ->
+                        val pct = (fraction * 100f).roundToInt().coerceIn(0, 100)
+                        _apkUploadState.value = DriveUploadUiState.InProgress(
+                            label = "Uploading APK to Google Drive... $pct%",
+                            progress = fraction
+                        )
+                    }
+                )
+            }.onSuccess { result ->
+                val sizeMb = if (result.sizeBytes > 0L) {
+                    String.format(java.util.Locale.US, " (%.1f MB)", result.sizeBytes / (1024f * 1024f))
+                } else ""
+                _apkUploadState.value = DriveUploadUiState.Success(
+                    "Uploaded \"${result.fileName}\"$sizeMb to Drive • Public link ready"
+                )
+                onUploaded(result)
+            }.onFailure { err ->
+                val message = err.localizedMessage ?: "Failed to upload APK to Google Drive."
+                _apkUploadState.value = DriveUploadUiState.Error(message)
+                _statusMessage.value = message
+            }
+        }
+    }
+
+    fun resetApkUploadState() {
+        _apkUploadState.value = DriveUploadUiState.Idle
     }
 
     fun clearStatusMessage() {

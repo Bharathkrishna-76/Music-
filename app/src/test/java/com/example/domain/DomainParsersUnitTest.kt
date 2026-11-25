@@ -1,10 +1,15 @@
 package com.example.domain
 
 import androidx.compose.ui.unit.dp
+import com.example.data.remote.AuthRepository
 import com.example.domain.drive.DriveLinkParser
 import com.example.domain.lyrics.LyricsParser
+import com.example.domain.model.AppReleaseConfig
 import com.example.domain.model.UserListeningStats
 import com.example.domain.streak.StreakAchievementEngine
+import com.example.domain.update.AppUpdateChecker
+import com.example.domain.update.AppUpdateDecision
+import com.example.domain.youtube.YouTubeLinkParser
 import com.example.ui.components.WindowHeightSize
 import com.example.ui.components.WindowWidthSize
 import com.example.ui.components.calculateResponsiveWindowInfo
@@ -48,6 +53,47 @@ class DomainParsersUnitTest {
 
         val invalid = DriveLinkParser.extractAndValidate("https://example.com/not-a-drive-link")
         assertTrue(invalid is DriveLinkParser.ParseResult.Invalid)
+    }
+
+    @Test
+    fun driveLinkParser_normalizesDriveImageUrlsAndDetectsLocalUris() {
+        val fileId = "1AbCdEfGhIjKlMnOpQrStUvWxYz"
+        val expectedPublic = "https://lh3.googleusercontent.com/d/$fileId=w1000"
+
+        assertEquals(expectedPublic, DriveLinkParser.buildPublicImageUrl(fileId))
+        assertEquals(
+            expectedPublic,
+            DriveLinkParser.normalizeImageUrl("https://drive.google.com/file/d/$fileId/view?usp=sharing")
+        )
+        assertEquals(
+            expectedPublic,
+            DriveLinkParser.normalizeImageUrl("https://drive.google.com/uc?export=view&id=$fileId")
+        )
+        assertEquals(
+            expectedPublic,
+            DriveLinkParser.normalizeImageUrl("https://drive.google.com/thumbnail?id=$fileId&sz=w800")
+        )
+        assertEquals(
+            expectedPublic,
+            DriveLinkParser.normalizeImageUrl(expectedPublic)
+        )
+        assertEquals(
+            "https://cdn.example.com/art/cover.jpg",
+            DriveLinkParser.normalizeImageUrl("https://cdn.example.com/art/cover.jpg")
+        )
+
+        // Fallback chain for Drive CDN resilience across phones
+        val fallback1 = DriveLinkParser.fallbackImageUrlFor(expectedPublic)
+        assertEquals("https://drive.google.com/thumbnail?id=$fileId&sz=w1000", fallback1)
+        val fallback2 = DriveLinkParser.fallbackImageUrlFor(fallback1)
+        assertEquals("https://drive.google.com/uc?export=view&id=$fileId", fallback2)
+
+        // Local device URI detection
+        assertTrue(DriveLinkParser.isLocalDeviceUri("file:///data/user/0/app/files/admin_covers/cover_1.jpg"))
+        assertTrue(DriveLinkParser.isLocalDeviceUri("content://media/picker/0/photo/1"))
+        assertFalse(DriveLinkParser.isLocalDeviceUri(expectedPublic))
+        assertFalse(DriveLinkParser.isLocalDeviceUri(""))
+        assertNull(DriveLinkParser.normalizeImageUrl("   "))
     }
 
     @Test
@@ -233,6 +279,171 @@ class DomainParsersUnitTest {
         assertTrue(tablet.useNavigationRail)
         assertEquals(3, tablet.trophyGridColumns)
         assertEquals(32.dp, tablet.horizontalPadding)
+    }
+
+    @Test
+    fun youtubeLinkParser_extractsIdsThumbnailsAndCanonicalUrls() {
+        val watchRes = YouTubeLinkParser.extractAndValidate(
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL12345"
+        )
+        assertTrue(watchRes is YouTubeLinkParser.ParseResult.Valid)
+        val validWatch = watchRes as YouTubeLinkParser.ParseResult.Valid
+        assertEquals("dQw4w9WgXcQ", validWatch.videoId)
+        assertEquals("https://www.youtube.com/watch?v=dQw4w9WgXcQ", validWatch.canonicalUrl)
+        assertEquals("https://img.youtube.com/vi/dQw4w9WgXcQ/hqdefault.jpg", validWatch.thumbnailUrl)
+
+        val shortRes = YouTubeLinkParser.extractAndValidate("https://youtu.be/AbCdEf12345?si=xyz")
+        assertTrue(shortRes is YouTubeLinkParser.ParseResult.Valid)
+        assertEquals("AbCdEf12345", (shortRes as YouTubeLinkParser.ParseResult.Valid).videoId)
+
+        val shortsRes = YouTubeLinkParser.extractAndValidate("https://youtube.com/shorts/9XyZ_01-23A")
+        assertTrue(shortsRes is YouTubeLinkParser.ParseResult.Valid)
+        assertEquals("9XyZ_01-23A", (shortsRes as YouTubeLinkParser.ParseResult.Valid).videoId)
+
+        val rawRes = YouTubeLinkParser.extractAndValidate("kJQP7kiw5Fk")
+        assertTrue(rawRes is YouTubeLinkParser.ParseResult.Valid)
+        assertEquals("kJQP7kiw5Fk", (rawRes as YouTubeLinkParser.ParseResult.Valid).videoId)
+
+        val invalidRes = YouTubeLinkParser.extractAndValidate("https://example.com/not-youtube")
+        assertTrue(invalidRes is YouTubeLinkParser.ParseResult.Invalid)
+    }
+
+    @Test
+    fun streakEngine_unlocksOfflineDownloadAt30ContinuousDays() {
+        val day0 = UserListeningStats(userId = "u1", currentStreak = 0, longestStreak = 0)
+        assertFalse(StreakAchievementEngine.isOfflineDownloadUnlocked(day0))
+        assertEquals(0, StreakAchievementEngine.offlineUnlockProgressDays(day0, "2026-11-24", "2026-11-23"))
+
+        val day29 = UserListeningStats(
+            userId = "u1",
+            currentStreak = 29,
+            longestStreak = 29,
+            lastActiveDate = "2026-11-24"
+        )
+        assertFalse(StreakAchievementEngine.isOfflineDownloadUnlocked(day29))
+        assertEquals(29, StreakAchievementEngine.offlineUnlockProgressDays(day29, "2026-11-24", "2026-11-23"))
+
+        val day30 = day29.copy(currentStreak = 30, longestStreak = 30)
+        assertTrue(StreakAchievementEngine.isOfflineDownloadUnlocked(day30))
+        assertEquals(30, StreakAchievementEngine.offlineUnlockProgressDays(day30, "2026-11-24", "2026-11-23"))
+
+        // Remains unlocked if longestStreak reached 30 even after a gap
+        val afterGap = day30.copy(currentStreak = 1, longestStreak = 30, lastActiveDate = "2026-12-10")
+        assertTrue(StreakAchievementEngine.isOfflineDownloadUnlocked(afterGap))
+        assertEquals(30, StreakAchievementEngine.offlineUnlockProgressDays(afterGap, "2026-12-10", "2026-12-09"))
+    }
+
+    @Test
+    fun appUpdateChecker_promptsOlderBuildsAndNeverRepeatsOnceUpdated() {
+        val releaseV3 = AppReleaseConfig(
+            latestVersionCode = 3,
+            latestVersionName = "1.5.0",
+            downloadUrl = "https://drive.google.com/uc?export=download&id=1AbCdEfGhIjKlMnOpQrStUv",
+            releaseNotes = "New features and bug fixes",
+            isMandatory = false,
+            isActive = true
+        )
+
+        // Older build (code 2 < 3) gets prompted automatically on launch
+        val olderResult = AppUpdateChecker.evaluate(
+            config = releaseV3,
+            installedVersionCode = 2,
+            installedVersionName = "1.4.0",
+            dismissedVersionCode = 0
+        )
+        assertTrue(olderResult is AppUpdateDecision.UpdateAvailable)
+
+        // Once updated to build 3 (or newer), NEVER asks again even if mandatory or manual check
+        val updatedResult = AppUpdateChecker.evaluate(
+            config = releaseV3.copy(isMandatory = true),
+            installedVersionCode = 3,
+            installedVersionName = "1.5.0",
+            dismissedVersionCode = 0,
+            ignoreDismissed = true
+        )
+        assertEquals(AppUpdateDecision.UpToDate, updatedResult)
+
+        // Optional update dismissed for v3 stays silent until v4 launches
+        val dismissedV3 = AppUpdateChecker.evaluate(
+            config = releaseV3,
+            installedVersionCode = 2,
+            installedVersionName = "1.4.0",
+            dismissedVersionCode = 3
+        )
+        assertEquals(AppUpdateDecision.UpToDate, dismissedV3)
+
+        val newerV4 = AppUpdateChecker.evaluate(
+            config = releaseV3.copy(latestVersionCode = 4, latestVersionName = "1.6.0"),
+            installedVersionCode = 2,
+            installedVersionName = "1.4.0",
+            dismissedVersionCode = 3
+        )
+        assertTrue(newerV4 is AppUpdateDecision.UpdateAvailable)
+
+        // Mandatory update still blocks regular users even if dismissed, but admins can ALWAYS skip
+        val mandatoryV3 = releaseV3.copy(isMandatory = true)
+        val regularMandatory = AppUpdateChecker.evaluate(
+            config = mandatoryV3,
+            installedVersionCode = 2,
+            installedVersionName = "1.4.0",
+            dismissedVersionCode = 3,
+            isAdmin = false
+        )
+        assertTrue(regularMandatory is AppUpdateDecision.UpdateAvailable)
+
+        val adminSkippedMandatory = AppUpdateChecker.evaluate(
+            config = mandatoryV3,
+            installedVersionCode = 2,
+            installedVersionName = "1.4.0",
+            dismissedVersionCode = 3,
+            isAdmin = true
+        )
+        assertEquals(AppUpdateDecision.UpToDate, adminSkippedMandatory)
+
+        // Verified post-download APK install silences prompts for that release even if mandatory
+        val verifiedInstallCompleted = AppUpdateChecker.evaluate(
+            config = mandatoryV3,
+            installedVersionCode = 2,
+            installedVersionName = "1.4.0",
+            dismissedVersionCode = 0,
+            isAdmin = false,
+            completedVersionCode = 3
+        )
+        assertEquals(AppUpdateDecision.UpToDate, verifiedInstallCompleted)
+
+        // Paused release or invalid URL stays silent
+        assertEquals(
+            AppUpdateDecision.UpToDate,
+            AppUpdateChecker.evaluate(releaseV3.copy(isActive = false), 2, "1.4.0")
+        )
+        assertNull(AppUpdateChecker.normalizeUpdateUrl("ftp://invalid.example.com/app.apk"))
+        assertNull(AppUpdateChecker.normalizeUpdateUrl("http://insecure.example.com/app.apk"))
+
+        // Google Drive links rewrite to drive.usercontent.google.com direct download URLs
+        val expectedDirect =
+            "https://drive.usercontent.google.com/download?id=1AbCdEfGhIjKlMnOpQrStUv&export=download&authuser=0&confirm=t"
+        assertEquals(
+            expectedDirect,
+            AppUpdateChecker.resolveDirectDownloadUrl("https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUv/view?usp=sharing")
+        )
+        assertEquals(
+            expectedDirect,
+            AppUpdateChecker.resolveDirectDownloadUrl("https://drive.google.com/uc?export=download&id=1AbCdEfGhIjKlMnOpQrStUv")
+        )
+        assertEquals(
+            "https://play.google.com/store/apps/details?id=com.aistudio.originalmusic.krmvqt",
+            AppUpdateChecker.resolveDirectDownloadUrl("https://play.google.com/store/apps/details?id=com.aistudio.originalmusic.krmvqt")
+        )
+    }
+
+    @Test
+    fun bootstrapAdminEmails_recognizesAuthorizedAdminsAndRejectsOthers() {
+        assertTrue(AuthRepository.isBootstrapAdminEmail("echo.cloud76@gmail.com"))
+        assertTrue(AuthRepository.isBootstrapAdminEmail("ksp1983dkpm@gmail.com"))
+        assertTrue(AuthRepository.isBootstrapAdminEmail("  KSP1983DKPM@GMAIL.COM  "))
+        assertFalse(AuthRepository.isBootstrapAdminEmail("listener@gmail.com"))
+        assertFalse(AuthRepository.isBootstrapAdminEmail(""))
+        assertFalse(AuthRepository.isBootstrapAdminEmail(null))
     }
 }
 

@@ -29,7 +29,12 @@ data class AppSettings(
     val dataSaverEnabled: Boolean = false,
     val defaultSleepTimerMinutes: Int = 30,
     val lyricsFontSize: String = "MEDIUM", // "SMALL", "MEDIUM", "LARGE"
-    val playbackSpeed: Float = 1.0f
+    val playbackSpeed: Float = 1.0f,
+    val dismissedUpdateVersionCode: Int = 0,
+    val lastSeenInstalledVersionCode: Int = 0,
+    val pendingUpdateVersionCode: Int = 0,
+    val pendingUpdateBaselineInstallTimeMs: Long = 0L,
+    val completedUpdateVersionCode: Int = 0
 )
 
 class UserPreferencesDataStore(private val context: Context) {
@@ -50,6 +55,11 @@ class UserPreferencesDataStore(private val context: Context) {
         val DEFAULT_SLEEP_TIMER = intPreferencesKey("default_sleep_timer")
         val LYRICS_FONT_SIZE = stringPreferencesKey("lyrics_font_size")
         val PLAYBACK_SPEED = floatPreferencesKey("playback_speed")
+        val DISMISSED_UPDATE_VERSION_CODE = intPreferencesKey("dismissed_update_version_code")
+        val LAST_SEEN_INSTALLED_VERSION_CODE = intPreferencesKey("last_seen_installed_version_code")
+        val PENDING_UPDATE_VERSION_CODE = intPreferencesKey("pending_update_version_code")
+        val PENDING_UPDATE_BASELINE_INSTALL_TIME = longPreferencesKey("pending_update_baseline_install_time")
+        val COMPLETED_UPDATE_VERSION_CODE = intPreferencesKey("completed_update_version_code")
     }
 
     val settingsFlow: Flow<AppSettings> = context.dataStore.data.map { prefs ->
@@ -68,7 +78,12 @@ class UserPreferencesDataStore(private val context: Context) {
             dataSaverEnabled = prefs[Keys.DATA_SAVER] ?: false,
             defaultSleepTimerMinutes = prefs[Keys.DEFAULT_SLEEP_TIMER] ?: 30,
             lyricsFontSize = prefs[Keys.LYRICS_FONT_SIZE] ?: "MEDIUM",
-            playbackSpeed = prefs[Keys.PLAYBACK_SPEED] ?: 1.0f
+            playbackSpeed = prefs[Keys.PLAYBACK_SPEED] ?: 1.0f,
+            dismissedUpdateVersionCode = prefs[Keys.DISMISSED_UPDATE_VERSION_CODE] ?: 0,
+            lastSeenInstalledVersionCode = prefs[Keys.LAST_SEEN_INSTALLED_VERSION_CODE] ?: 0,
+            pendingUpdateVersionCode = prefs[Keys.PENDING_UPDATE_VERSION_CODE] ?: 0,
+            pendingUpdateBaselineInstallTimeMs = prefs[Keys.PENDING_UPDATE_BASELINE_INSTALL_TIME] ?: 0L,
+            completedUpdateVersionCode = prefs[Keys.COMPLETED_UPDATE_VERSION_CODE] ?: 0
         )
     }
 
@@ -126,5 +141,29 @@ class UserPreferencesDataStore(private val context: Context) {
 
     suspend fun setPlaybackSpeed(speed: Float) {
         context.dataStore.edit { it[Keys.PLAYBACK_SPEED] = speed }
+    }
+
+    suspend fun setDismissedUpdateVersionCode(versionCode: Int) {
+        context.dataStore.edit { it[Keys.DISMISSED_UPDATE_VERSION_CODE] = versionCode.coerceAtLeast(0) }
+    }
+
+    suspend fun setLastSeenInstalledVersionCode(versionCode: Int) {
+        context.dataStore.edit { it[Keys.LAST_SEEN_INSTALLED_VERSION_CODE] = versionCode.coerceAtLeast(0) }
+    }
+
+    suspend fun recordUpdateDownloadStarted(targetVersionCode: Int, baselineInstallTimeMs: Long) {
+        context.dataStore.edit {
+            it[Keys.PENDING_UPDATE_VERSION_CODE] = targetVersionCode.coerceAtLeast(0)
+            it[Keys.PENDING_UPDATE_BASELINE_INSTALL_TIME] = baselineInstallTimeMs.coerceAtLeast(0L)
+        }
+    }
+
+    suspend fun markUpdateInstallCompleted(completedVersionCode: Int) {
+        context.dataStore.edit {
+            val prev = it[Keys.COMPLETED_UPDATE_VERSION_CODE] ?: 0
+            it[Keys.COMPLETED_UPDATE_VERSION_CODE] = maxOf(prev, completedVersionCode.coerceAtLeast(0))
+            it[Keys.PENDING_UPDATE_VERSION_CODE] = 0
+            it[Keys.PENDING_UPDATE_BASELINE_INSTALL_TIME] = 0L
+        }
     }
 }

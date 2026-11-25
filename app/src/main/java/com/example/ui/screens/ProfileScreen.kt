@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Button
@@ -63,9 +64,13 @@ import coil.compose.AsyncImage
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.ui.text.style.TextOverflow
+import com.example.BuildConfig
 import com.example.data.local.AppSettings
+import com.example.domain.model.AppReleaseConfig
 import com.example.domain.model.UserListeningStats
 import com.example.domain.model.UserProfile
+import com.example.domain.update.AppUpdateChecker
+import com.example.domain.update.AppUpdateDecision
 import com.example.service.ReleaseNotificationHelper
 import com.example.ui.components.LocalResponsiveWindowInfo
 import com.example.ui.components.NeumorphicButton
@@ -74,6 +79,7 @@ import com.example.ui.components.NeumorphicChip
 import com.example.ui.components.ProfileStreakAndAchievementsCard
 import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.ElectricBlue
+import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.LocalNeumorphicColors
 import com.example.ui.theme.ResonanceGradients
 import com.example.ui.theme.RoseFavourite
@@ -101,7 +107,9 @@ fun ProfileScreen(
     listeningStats: UserListeningStats = UserListeningStats(),
     playlistsCount: Int = 0,
     favouritesCount: Int = 0,
-    onOpenStreakSheet: () -> Unit = {}
+    onOpenStreakSheet: () -> Unit = {},
+    appReleaseConfig: AppReleaseConfig? = null,
+    onCheckForUpdatesClick: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val neu = LocalNeumorphicColors.current
@@ -661,19 +669,63 @@ fun ProfileScreen(
             }
         }
 
-        // About Resonance Studio
+        // About Resonance Studio & App Updates
         item {
+            val updateCheck = AppUpdateChecker.evaluate(
+                config = appReleaseConfig,
+                installedVersionCode = BuildConfig.VERSION_CODE,
+                installedVersionName = BuildConfig.VERSION_NAME,
+                dismissedVersionCode = 0,
+                ignoreDismissed = true
+            )
+            val hasNewerUpdate = updateCheck is AppUpdateDecision.UpdateAvailable
+            val latestVerLabel = (updateCheck as? AppUpdateDecision.UpdateAvailable)?.config?.latestVersionName
+
             NeumorphicCard(cornerRadius = 20.dp, modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(cardPad), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Filled.Info, contentDescription = null, tint = ElectricBlue)
-                        Text("About Resonance Studio", style = MaterialTheme.typography.titleMedium, color = neu.textPrimary)
+                Column(modifier = Modifier.padding(cardPad), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Filled.Info, contentDescription = null, tint = ElectricBlue)
+                            Text("About & App Updates", style = MaterialTheme.typography.titleMedium, color = neu.textPrimary)
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = if (hasNewerUpdate) neu.accent.copy(alpha = 0.16f) else EmeraldSuccess.copy(alpha = 0.16f)
+                        ) {
+                            Text(
+                                text = if (hasNewerUpdate) "v$latestVerLabel Ready" else "Up to Date",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (hasNewerUpdate) neu.accent else EmeraldSuccess,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
                     }
                     Text(
-                        text = "Version 1.3.0 • Media3 ExoPlayer Engine\nGoogle Drive MP3 Streaming with Cloud Firestore Sync\nNeumorphic Soft-UI & Synchronized LRC Lyrics Engine",
+                        text = "Version ${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE}) • Media3 ExoPlayer Engine\nGoogle Drive Streaming, Video Songs & Cloud Firestore Sync",
                         style = MaterialTheme.typography.bodyMedium,
                         color = neu.textSecondary
                     )
+                    NeumorphicButton(
+                        onClick = onCheckForUpdatesClick,
+                        isAccent = hasNewerUpdate,
+                        cornerRadius = 14.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("profile_check_updates_button")
+                    ) {
+                        Icon(Icons.Filled.SystemUpdate, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (hasNewerUpdate) "Update to v$latestVerLabel Now" else "Check for Updates",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
             }
         }

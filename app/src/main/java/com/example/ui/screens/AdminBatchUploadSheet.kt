@@ -2,9 +2,7 @@ package com.example.ui.screens
 
 import android.content.ClipboardManager
 import android.content.Context
-import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
@@ -28,14 +26,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.LibraryAdd
-import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlaylistAdd
+import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -44,6 +44,7 @@ import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.ModalBottomSheet
@@ -57,6 +58,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -75,16 +77,21 @@ import com.example.domain.model.FeaturedPlaylist
 import com.example.ui.components.NeumorphicButton
 import com.example.ui.components.NeumorphicCard
 import com.example.ui.components.NeumorphicChip
-import com.example.ui.components.ResonanceArtwork
 import com.example.ui.theme.AmberWarning
+import com.example.ui.theme.CyanAccent
 import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.LocalNeumorphicColors
 import com.example.ui.theme.RoseFavourite
 import com.example.ui.viewmodel.AdminViewModel
 import com.example.ui.viewmodel.BatchTrackDraft
+import com.example.ui.viewmodel.DriveUploadUiState
 
 private val BATCH_QUICK_GENRES = listOf(
     "Original", "Electronic", "Ambient", "Lo-Fi", "Acoustic", "Pop", "Cinematic"
+)
+
+private val BATCH_QUICK_LANGUAGES = listOf(
+    "Kannada", "Hindi", "English", "Tamil", "Telugu", "Malayalam", "Punjabi", "Instrumental"
 )
 
 /**
@@ -124,9 +131,10 @@ fun BatchSongUploadSheet(
     featuredPlaylists: List<FeaturedPlaylist>,
     isSaving: Boolean,
     batchProgress: String?,
+    batchFraction: Float?,
+    coverUploadState: DriveUploadUiState,
     adminViewModel: AdminViewModel,
-    onDismiss: () -> Unit,
-    onPickCover: (Uri) -> String?
+    onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     val neu = LocalNeumorphicColors.current
@@ -137,37 +145,77 @@ fun BatchSongUploadSheet(
 
     var createNewAlbum by remember { mutableStateOf(false) }
     var newAlbumTitle by remember { mutableStateOf("") }
+    var newAlbumReleaseDate by remember { mutableStateOf("2026") }
     var selectedAlbum by remember(albums) { mutableStateOf<Album?>(null) }
     var albumDropdownExpanded by remember { mutableStateOf(false) }
 
+    var createNewPlaylist by remember { mutableStateOf(false) }
+    var newPlaylistName by remember { mutableStateOf("") }
     var selectedPlaylist by remember(featuredPlaylists) { mutableStateOf<FeaturedPlaylist?>(null) }
     var playlistDropdownExpanded by remember { mutableStateOf(false) }
 
     var genre by remember { mutableStateOf(selectedArtist?.genre?.ifBlank { "Original" } ?: "Original") }
+    var language by remember { mutableStateOf("") }
     var sharedCoverUrl by remember { mutableStateOf("") }
     var publishLive by remember { mutableStateOf(true) }
     var downloadAllowed by remember { mutableStateOf(true) }
 
     var bulkMode by remember { mutableStateOf(false) }
     var bulkPasteText by remember { mutableStateOf("") }
+    var singleRowPickTargetIdx by remember { mutableIntStateOf(-1) }
 
     val trackDrafts = remember {
         mutableStateListOf(
-            BatchTrackDraft(title = "", driveInput = ""),
             BatchTrackDraft(title = "", driveInput = "")
         )
     }
 
-    val photoPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) {
-            onPickCover(uri)?.let { sharedCoverUrl = it }
+    val multiAudioPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            adminViewModel.inspectLocalAudioFiles(context, uris) { inspected ->
+                if (trackDrafts.all { it.title.isBlank() && it.driveInput.isBlank() && it.localAudioUri == null }) {
+                    trackDrafts.clear()
+                }
+                trackDrafts.addAll(inspected)
+                bulkMode = false
+            }
         }
     }
 
-    val validCount = trackDrafts.count {
-        it.title.isNotBlank() && DriveLinkParser.extractAndValidate(it.driveInput) is DriveLinkParser.ParseResult.Valid
+    val singleRowAudioPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        val idx = singleRowPickTargetIdx
+        if (uri != null && idx in trackDrafts.indices) {
+            adminViewModel.inspectLocalAudioFiles(context, listOf(uri)) { inspected ->
+                val meta = inspected.firstOrNull() ?: return@inspectLocalAudioFiles
+                if (idx in trackDrafts.indices) {
+                    val existing = trackDrafts[idx]
+                    trackDrafts[idx] = existing.copy(
+                        title = existing.title.ifBlank { meta.title },
+                        durationSeconds = meta.durationSeconds,
+                        localAudioUri = meta.localAudioUri,
+                        localFileName = meta.localFileName
+                    )
+                }
+            }
+        }
+    }
+
+    val isCoverUploading = coverUploadState is DriveUploadUiState.InProgress
+
+    val validCount = trackDrafts.count { draft ->
+        draft.title.isNotBlank() && (
+            draft.localAudioUri != null ||
+                DriveLinkParser.extractAndValidate(draft.driveInput) is DriveLinkParser.ParseResult.Valid
+            )
+    }
+    val localFilesToUploadCount = trackDrafts.count { draft ->
+        draft.title.isNotBlank() &&
+            draft.localAudioUri != null &&
+            DriveLinkParser.extractAndValidate(draft.driveInput) !is DriveLinkParser.ParseResult.Valid
     }
 
     ModalBottomSheet(
@@ -310,17 +358,30 @@ fun BatchSongUploadSheet(
                         }
 
                         if (createNewAlbum) {
-                            OutlinedTextField(
-                                value = newAlbumTitle,
-                                onValueChange = { newAlbumTitle = it },
-                                label = { Text("New Album Title *") },
-                                placeholder = { Text("e.g. Midnight Sessions Vol. 2") },
-                                singleLine = true,
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("batch_new_album_title")
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = newAlbumTitle,
+                                    onValueChange = { newAlbumTitle = it },
+                                    label = { Text("New Album Title *") },
+                                    placeholder = { Text("e.g. Midnight Sessions") },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .weight(1.5f)
+                                        .testTag("batch_new_album_title")
+                                )
+                                OutlinedTextField(
+                                    value = newAlbumReleaseDate,
+                                    onValueChange = { newAlbumReleaseDate = it },
+                                    label = { Text("Year") },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.weight(0.7f)
+                                )
+                            }
                         } else {
                             ExposedDropdownMenuBox(
                                 expanded = albumDropdownExpanded,
@@ -361,8 +422,37 @@ fun BatchSongUploadSheet(
                             }
                         }
 
-                        // Optional Featured Playlist Target
-                        if (featuredPlaylists.isNotEmpty()) {
+                        // Optional Featured Playlist Target (Existing or Inline Create New)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Create New Playlist for Group", style = MaterialTheme.typography.bodyMedium, color = neu.textPrimary)
+                                Text(
+                                    "Bundle these tracks into a new Featured Playlist",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = neu.textSecondary
+                                )
+                            }
+                            Switch(checked = createNewPlaylist, onCheckedChange = { createNewPlaylist = it })
+                        }
+
+                        if (createNewPlaylist) {
+                            OutlinedTextField(
+                                value = newPlaylistName,
+                                onValueChange = { newPlaylistName = it },
+                                label = { Text("New Playlist Name *") },
+                                placeholder = { Text("e.g. Kannada Melodies Mix") },
+                                leadingIcon = { Icon(Icons.Filled.PlaylistAdd, contentDescription = null) },
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("batch_new_playlist_name")
+                            )
+                        } else if (featuredPlaylists.isNotEmpty()) {
                             ExposedDropdownMenuBox(
                                 expanded = playlistDropdownExpanded,
                                 onExpandedChange = { playlistDropdownExpanded = it }
@@ -403,40 +493,28 @@ fun BatchSongUploadSheet(
                             }
                         }
 
-                        // Shared Cover Art
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            ResonanceArtwork(
-                                imageUrl = sharedCoverUrl.ifBlank { selectedAlbum?.coverImageUrl.orEmpty() },
-                                contentDescription = "Shared cover preview",
-                                modifier = Modifier.size(64.dp)
-                            )
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                OutlinedButton(
-                                    onClick = {
-                                        photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                                    },
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Icon(Icons.Filled.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(if (sharedCoverUrl.isBlank()) "Shared Cover Art" else "Replace Cover")
+                        // Shared Cover Art (Interactive Crop + Auto-Compressed & Stored in Google Drive)
+                        DriveCoverArtPickerRow(
+                            currentUrl = sharedCoverUrl,
+                            fallbackPreviewUrl = selectedAlbum?.coverImageUrl.orEmpty(),
+                            buttonLabelEmpty = "Choose, Crop & Upload Cover",
+                            buttonLabelFilled = "Replace & Crop Cover",
+                            urlFieldLabel = "Or Public Cover Image / Drive URL",
+                            uploadState = coverUploadState,
+                            onUrlChange = { sharedCoverUrl = it },
+                            onCompressedImageReady = { compressed ->
+                                adminViewModel.uploadPreCompressedCoverToDrive(
+                                    context = context,
+                                    compressed = compressed,
+                                    labelPrefix = newAlbumTitle.ifBlank { selectedAlbum?.title ?: "group_cover" }
+                                ) { uploaded ->
+                                    sharedCoverUrl = uploaded.publicImageUrl
                                 }
-                                OutlinedTextField(
-                                    value = sharedCoverUrl,
-                                    onValueChange = { sharedCoverUrl = it },
-                                    label = { Text("Or Cover Image URL") },
-                                    singleLine = true,
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                )
                             }
-                        }
+                        )
 
                         // Genre Chips
+                        Text("Genre", style = MaterialTheme.typography.labelMedium, color = neu.textSecondary)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -451,6 +529,34 @@ fun BatchSongUploadSheet(
                                 )
                             }
                         }
+
+                        // Language Chips + Editable Input
+                        Text("Song Language", style = MaterialTheme.typography.labelMedium, color = neu.textSecondary)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            BATCH_QUICK_LANGUAGES.forEach { lang ->
+                                NeumorphicChip(
+                                    label = lang,
+                                    selected = language.equals(lang, ignoreCase = true),
+                                    onClick = { language = if (language.equals(lang, ignoreCase = true)) "" else lang }
+                                )
+                            }
+                        }
+                        OutlinedTextField(
+                            value = language,
+                            onValueChange = { language = it },
+                            label = { Text("Language (Optional)") },
+                            placeholder = { Text("e.g. Kannada, Hindi, English, Tamil...") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("batch_language_input")
+                        )
 
                         // Live & Offline switches
                         Row(
@@ -472,13 +578,34 @@ fun BatchSongUploadSheet(
                     }
                 }
 
-                // SECTION 2: Input Mode Toggle (Track Rows vs Bulk Paste)
+                // SECTION 2: Direct Multi-File Upload from Device + Mode Switch
+                NeumorphicButton(
+                    onClick = { multiAudioPicker.launch(arrayOf("audio/*")) },
+                    enabled = !isSaving,
+                    isAccent = true,
+                    cornerRadius = 16.dp,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("batch_pick_audio_files_button")
+                ) {
+                    Icon(Icons.Filled.CloudUpload, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Pick Audio Files from Device (Direct to Drive)",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     NeumorphicChip(
-                        label = "Track Rows (${trackDrafts.size})",
+                        label = "Track Queue (${trackDrafts.size})",
                         selected = !bulkMode,
                         onClick = { bulkMode = false },
                         modifier = Modifier.weight(1f)
@@ -588,9 +715,11 @@ fun BatchSongUploadSheet(
 
                     trackDrafts.forEachIndexed { idx, draft ->
                         val parsed = remember(draft.driveInput) { DriveLinkParser.extractAndValidate(draft.driveInput) }
+                        val hasLocalAudio = draft.localAudioUri != null
+                        val isRowReady = draft.title.isNotBlank() && (hasLocalAudio || parsed is DriveLinkParser.ParseResult.Valid)
                         NeumorphicCard(
                             cornerRadius = 16.dp,
-                            accentBorder = if (parsed is DriveLinkParser.ParseResult.Valid && draft.title.isNotBlank()) {
+                            accentBorder = if (isRowReady) {
                                 EmeraldSuccess.copy(alpha = 0.45f)
                             } else null,
                             modifier = Modifier.fillMaxWidth()
@@ -613,10 +742,24 @@ fun BatchSongUploadSheet(
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         IconButton(
                                             onClick = {
+                                                singleRowPickTargetIdx = idx
+                                                singleRowAudioPicker.launch(arrayOf("audio/*"))
+                                            },
+                                            modifier = Modifier.minimumInteractiveComponentSize()
+                                        ) {
+                                            Icon(
+                                                Icons.Filled.UploadFile,
+                                                contentDescription = "Pick audio file from device",
+                                                tint = neu.accent,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = {
                                                 val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                                                 val clipText = clipboard?.primaryClip?.getItemAt(0)?.text?.toString().orEmpty().trim()
                                                 if (clipText.isNotBlank()) {
-                                                    trackDrafts[idx] = draft.copy(driveInput = clipText)
+                                                    trackDrafts[idx] = draft.copy(driveInput = clipText, localAudioUri = null, localFileName = null)
                                                 }
                                             },
                                             modifier = Modifier.minimumInteractiveComponentSize()
@@ -641,38 +784,77 @@ fun BatchSongUploadSheet(
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier.fillMaxWidth()
                                 )
-                                OutlinedTextField(
-                                    value = draft.driveInput,
-                                    onValueChange = { trackDrafts[idx] = draft.copy(driveInput = it) },
-                                    label = { Text("Google Drive Share Link or File ID *") },
-                                    singleLine = true,
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    when (parsed) {
-                                        is DriveLinkParser.ParseResult.Valid -> {
-                                            Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = EmeraldSuccess, modifier = Modifier.size(14.dp))
-                                            Text(
-                                                text = "Valid Drive ID: ${parsed.fileId}",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = EmeraldSuccess,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
+                                if (hasLocalAudio && parsed !is DriveLinkParser.ParseResult.Valid) {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = CyanAccent.copy(alpha = 0.14f),
+                                        border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.45f)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(Icons.Filled.AudioFile, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(18.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = draft.localFileName ?: "Device Audio Selected",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = neu.textPrimary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = "Will auto-upload to Google Drive • ${draft.durationSeconds}s",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = CyanAccent
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = {
+                                                    trackDrafts[idx] = draft.copy(localAudioUri = null, localFileName = null)
+                                                },
+                                                modifier = Modifier.size(28.dp)
+                                            ) {
+                                                Icon(Icons.Filled.Close, contentDescription = "Clear file", tint = neu.textSecondary, modifier = Modifier.size(16.dp))
+                                            }
                                         }
-                                        is DriveLinkParser.ParseResult.Invalid -> {
-                                            Icon(Icons.Filled.ErrorOutline, contentDescription = null, tint = AmberWarning, modifier = Modifier.size(14.dp))
-                                            Text(
-                                                text = parsed.reason,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = AmberWarning,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
+                                    }
+                                } else {
+                                    OutlinedTextField(
+                                        value = draft.driveInput,
+                                        onValueChange = { trackDrafts[idx] = draft.copy(driveInput = it) },
+                                        label = { Text("Google Drive Share Link or File ID *") },
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        when (parsed) {
+                                            is DriveLinkParser.ParseResult.Valid -> {
+                                                Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = EmeraldSuccess, modifier = Modifier.size(14.dp))
+                                                Text(
+                                                    text = "Valid Drive ID: ${parsed.fileId}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = EmeraldSuccess,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            is DriveLinkParser.ParseResult.Invalid -> {
+                                                Icon(Icons.Filled.ErrorOutline, contentDescription = null, tint = AmberWarning, modifier = Modifier.size(14.dp))
+                                                Text(
+                                                    text = "Tap the file icon to upload from device, or paste a Drive link",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = AmberWarning,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -698,11 +880,21 @@ fun BatchSongUploadSheet(
                         style = MaterialTheme.typography.labelMedium,
                         color = neu.accentCyan
                     )
+                    if (batchFraction != null) {
+                        LinearProgressIndicator(
+                            progress = { batchFraction.coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth(),
+                            color = neu.accentCyan
+                        )
+                    }
                 }
                 val canSubmit = !isSaving &&
+                    !isCoverUploading &&
                     selectedArtist != null &&
                     validCount > 0 &&
-                    (!createNewAlbum || newAlbumTitle.isNotBlank())
+                    !DriveLinkParser.isLocalDeviceUri(sharedCoverUrl) &&
+                    (!createNewAlbum || newAlbumTitle.isNotBlank()) &&
+                    (!createNewPlaylist || newPlaylistName.isNotBlank())
 
                 NeumorphicButton(
                     onClick = {
@@ -713,8 +905,11 @@ fun BatchSongUploadSheet(
                                 artist = artist,
                                 existingAlbum = if (createNewAlbum) null else selectedAlbum,
                                 newAlbumTitle = if (createNewAlbum) newAlbumTitle else null,
-                                targetPlaylist = selectedPlaylist,
+                                newAlbumReleaseDate = newAlbumReleaseDate,
+                                targetPlaylist = if (createNewPlaylist) null else selectedPlaylist,
+                                newPlaylistName = if (createNewPlaylist) newPlaylistName else null,
                                 genre = genre,
+                                language = language,
                                 sharedCoverUrl = sharedCoverUrl,
                                 isPublished = publishLive,
                                 downloadAllowed = downloadAllowed,
@@ -737,12 +932,17 @@ fun BatchSongUploadSheet(
                             modifier = Modifier.size(20.dp)
                         )
                         Spacer(modifier = Modifier.width(10.dp))
-                        Text("Uploading Group...", fontWeight = FontWeight.SemiBold)
+                        Text("Uploading to Drive & Publishing...", fontWeight = FontWeight.SemiBold)
                     } else {
                         Icon(Icons.Filled.LibraryAdd, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = if (publishLive) "Publish $validCount Track(s) as Group" else "Save $validCount Draft(s)",
+                            text = when {
+                                localFilesToUploadCount > 0 && publishLive -> "Upload to Drive & Publish $validCount Track(s)"
+                                localFilesToUploadCount > 0 -> "Upload to Drive & Save $validCount Draft(s)"
+                                publishLive -> "Publish $validCount Track(s) as Group"
+                                else -> "Save $validCount Draft(s)"
+                            },
                             fontWeight = FontWeight.SemiBold
                         )
                     }

@@ -62,9 +62,14 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import android.net.Uri
+import androidx.compose.ui.platform.LocalContext
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.R
+import com.example.domain.drive.DriveLinkParser
 import com.example.domain.model.Album
+import java.io.File
 import com.example.domain.model.FeaturedPlaylist
 import com.example.domain.model.PlayHistoryEntry
 import com.example.domain.model.Song
@@ -314,12 +319,40 @@ fun HomeScreen(
                             .testTag("featured_music_banner")
                     ) {
                         Box(modifier = Modifier.fillMaxWidth().heightIn(min = 188.dp)) {
-                            if (featuredSong != null && featuredSong.coverImageUrl.isNotBlank()) {
+                            val bannerContext = LocalContext.current
+                            val bannerPrimaryUrl = remember(featuredSong?.coverImageUrl) {
+                                val candidate = DriveLinkParser.normalizeImageUrl(featuredSong?.coverImageUrl)
+                                if (candidate != null && candidate.startsWith("file://", ignoreCase = true)) {
+                                    val localPath = Uri.parse(candidate).path
+                                    if (localPath != null && File(localPath).exists()) candidate else null
+                                } else {
+                                    candidate
+                                }
+                            }
+                            var activeBannerUrl by remember(bannerPrimaryUrl) { mutableStateOf(bannerPrimaryUrl) }
+                            var bannerFallbackAttempts by remember(bannerPrimaryUrl) { mutableStateOf(0) }
+
+                            if (featuredSong != null && !activeBannerUrl.isNullOrBlank()) {
+                                val bannerReq = remember(activeBannerUrl, bannerContext) {
+                                    ImageRequest.Builder(bannerContext)
+                                        .data(activeBannerUrl)
+                                        .crossfade(true)
+                                        .build()
+                                }
                                 AsyncImage(
-                                    model = featuredSong.coverImageUrl,
+                                    model = bannerReq,
                                     contentDescription = featuredSong.title,
                                     placeholder = painterResource(id = R.drawable.img_hero_featured),
                                     error = painterResource(id = R.drawable.img_hero_featured),
+                                    onError = {
+                                        if (bannerFallbackAttempts < 4) {
+                                            val fallback = DriveLinkParser.fallbackImageUrlFor(activeBannerUrl)
+                                            if (!fallback.isNullOrBlank() && fallback != activeBannerUrl) {
+                                                bannerFallbackAttempts += 1
+                                                activeBannerUrl = fallback
+                                            }
+                                        }
+                                    },
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.matchParentSize()
                                 )
@@ -433,16 +466,19 @@ fun HomeScreen(
                             val uniqueRecent = remember(recentlyPlayed) {
                                 recentlyPlayed.distinctBy { it.songId }.take(10)
                             }
+                            val songById = remember(data.songs) { data.songs.associateBy { it.id } }
                             LazyRow(
                                 contentPadding = PaddingValues(horizontal = horizPad),
                                 horizontalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
                                 items(uniqueRecent, key = { it.songId }) { entry ->
-                                    val matchedSong = data.songs.firstOrNull { it.id == entry.songId }
+                                    val matchedSong = songById[entry.songId]
+                                    val resolvedCover = matchedSong?.coverImageUrl?.takeIf { it.isNotBlank() }
+                                        ?: entry.coverImageUrl
                                     MediaArtworkCard(
-                                        title = entry.songTitle,
-                                        subtitle = entry.artistName,
-                                        imageUrl = entry.coverImageUrl,
+                                        title = matchedSong?.title?.takeIf { it.isNotBlank() } ?: entry.songTitle,
+                                        subtitle = matchedSong?.artistName?.takeIf { it.isNotBlank() } ?: entry.artistName,
+                                        imageUrl = resolvedCover,
                                         isPlaying = currentSongId == entry.songId && isPlaying,
                                         onClick = {
                                             matchedSong?.let { onPlaySong(it, data.songs) }
@@ -554,15 +590,21 @@ fun HomeScreen(
                         item {
                             SectionHeader("Recommended Playlists", "Curated moods & instrumentals")
                             Spacer(modifier = Modifier.height(10.dp))
+                            val songByIdForPlaylists = remember(data.songs) { data.songs.associateBy { it.id } }
                             LazyRow(
                                 contentPadding = PaddingValues(horizontal = horizPad),
                                 horizontalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
                                 items(data.featuredPlaylists, key = { it.id }) { pl ->
+                                    val plCover = pl.coverImageUrl.ifBlank {
+                                        pl.songIds.firstNotNullOfOrNull { id ->
+                                            songByIdForPlaylists[id]?.coverImageUrl?.takeIf { it.isNotBlank() }
+                                        }.orEmpty()
+                                    }
                                     MediaArtworkCard(
                                         title = pl.name,
                                         subtitle = "${pl.songIds.size} tracks",
-                                        imageUrl = pl.coverImageUrl,
+                                        imageUrl = plCover,
                                         onClick = { onFeaturedPlaylistClick(pl) },
                                         testTag = "featured_playlist_card_${pl.id}"
                                     )

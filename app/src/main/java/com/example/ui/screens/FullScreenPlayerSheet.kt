@@ -47,12 +47,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.LocalFireDepartment
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -63,6 +66,7 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
@@ -111,10 +115,13 @@ import com.example.ui.components.AnimatedFavouriteButton
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import com.example.domain.streak.StreakAchievementEngine
 import com.example.ui.components.LocalResponsiveWindowInfo
 import com.example.ui.components.NeumorphicCard
 import com.example.ui.components.NeumorphicChip
 import com.example.ui.components.NeumorphicIconButton
+import com.example.ui.components.PlayerBackdropCanvas
+import com.example.ui.components.PlayerVisualStyle
 import com.example.ui.components.ResonanceArtwork
 import com.example.ui.components.formatDurationMs
 import com.example.ui.components.neumorphicRaised
@@ -155,7 +162,10 @@ fun FullScreenPlayerSheet(
     onApplyEqualizerPreset: (String, Int, Int) -> Unit,
     onSetCustomEqBand: (Int, Int) -> Unit,
     onRetry: () -> Unit,
-    onOpenLyricsOverlay: () -> Unit = {}
+    onOpenLyricsOverlay: () -> Unit = {},
+    isOfflineDownloadUnlocked: Boolean = true,
+    streakProgressDays: Int = StreakAchievementEngine.OFFLINE_UNLOCK_STREAK_DAYS,
+    onOpenStreakSheet: () -> Unit = {}
 ) {
     BackHandler(onBack = onCollapse)
     val neu = LocalNeumorphicColors.current
@@ -171,6 +181,8 @@ fun FullScreenPlayerSheet(
     var showQueueSheet by remember { mutableStateOf(false) }
     var showEqualizerSheet by remember { mutableStateOf(showEqualizerOnOpen) }
     var showSleepTimerDialog by remember { mutableStateOf(false) }
+    var visualStyle by remember { mutableStateOf(PlayerVisualStyle.COLOR_BUBBLES) }
+    var showOfflineLockDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(showEqualizerOnOpen) {
         if (showEqualizerOnOpen) {
@@ -215,13 +227,18 @@ fun FullScreenPlayerSheet(
         modifier = Modifier
             .fillMaxSize()
             .background(ResonanceGradients.adaptiveBackdrop())
-            .statusBarsPadding()
-            .navigationBarsPadding()
             .testTag("full_screen_player")
     ) {
+        PlayerBackdropCanvas(
+            isPlaying = playback.isPlaying && !reduceMotion,
+            visualStyle = visualStyle,
+            modifier = Modifier.fillMaxSize()
+        )
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
                 .widthIn(max = 600.dp)
                 .align(Alignment.Center)
                 .then(
@@ -424,7 +441,11 @@ fun FullScreenPlayerSheet(
                             }
                         }
                         Text(
-                            text = song.artistName + (song.albumTitle?.let { " • $it" } ?: ""),
+                            text = buildString {
+                                append(song.artistName)
+                                song.albumTitle?.takeIf { it.isNotBlank() }?.let { append(" • $it") }
+                                if (song.language.isNotBlank()) append(" • ${song.language}")
+                            },
                             style = MaterialTheme.typography.bodyLarge,
                             color = neu.accent,
                             maxLines = 1,
@@ -444,15 +465,33 @@ fun FullScreenPlayerSheet(
                             testTag = "player_favourite_button"
                         )
                         IconButton(
-                            onClick = { onDownloadClick(song) },
+                            onClick = {
+                                if (isDownloaded || isOfflineDownloadUnlocked) {
+                                    onDownloadClick(song)
+                                } else {
+                                    showOfflineLockDialog = true
+                                }
+                            },
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
                                 .testTag("player_download_button")
                         ) {
                             Icon(
-                                imageVector = if (isDownloaded) Icons.Filled.DownloadDone else Icons.Filled.Download,
-                                contentDescription = if (isDownloaded) "Downloaded offline" else "Download song",
-                                tint = if (isDownloaded) EmeraldSuccess else neu.textSecondary
+                                imageVector = when {
+                                    isDownloaded -> Icons.Filled.DownloadDone
+                                    !isOfflineDownloadUnlocked -> Icons.Filled.Lock
+                                    else -> Icons.Filled.Download
+                                },
+                                contentDescription = when {
+                                    isDownloaded -> "Saved privately offline"
+                                    !isOfflineDownloadUnlocked -> "Unlock offline download with 30-day streak"
+                                    else -> "Download song offline"
+                                },
+                                tint = when {
+                                    isDownloaded -> EmeraldSuccess
+                                    !isOfflineDownloadUnlocked -> AmberWarning
+                                    else -> neu.textSecondary
+                                }
                             )
                         }
                         IconButton(
@@ -627,6 +666,16 @@ fun FullScreenPlayerSheet(
                         onClick = { showEqualizerSheet = true },
                         testTag = "player_equalizer_button"
                     )
+                    UtilityChipButton(
+                        icon = Icons.Filled.AutoAwesome,
+                        label = visualStyle.label,
+                        active = visualStyle != PlayerVisualStyle.STUDIO_CALM,
+                        onClick = {
+                            val styles = PlayerVisualStyle.entries
+                            visualStyle = styles[(styles.indexOf(visualStyle) + 1) % styles.size]
+                        },
+                        testTag = "player_visual_style_button"
+                    )
                     val timerActive = playback.sleepTimerRemainingMs > 0L
                     val timerText = if (timerActive) {
                         val mins = (playback.sleepTimerRemainingMs / 60_000L).toInt() + 1
@@ -680,6 +729,65 @@ fun FullScreenPlayerSheet(
             onCancelTimer = {
                 onCancelSleepTimer()
                 showSleepTimerDialog = false
+            }
+        )
+    }
+
+    if (showOfflineLockDialog) {
+        val targetDays = StreakAchievementEngine.OFFLINE_UNLOCK_STREAK_DAYS
+        val progress = (streakProgressDays.toFloat() / targetDays.toFloat()).coerceIn(0f, 1f)
+        AlertDialog(
+            onDismissRequest = { showOfflineLockDialog = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Filled.LocalFireDepartment,
+                    contentDescription = null,
+                    tint = AmberWarning,
+                    modifier = Modifier.size(32.dp)
+                )
+            },
+            title = { Text("30-Day Streak Offline Vault") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Complete a 30-day continuous listening streak to unlock in-app offline playback.",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Text(
+                        text = "Offline tracks are stored privately inside Resonance only — never in public Downloads or phone storage.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    LinearProgressIndicator(
+                        progress = { progress },
+                        color = AmberWarning,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                    )
+                    Text(
+                        text = "$streakProgressDays / $targetDays continuous days completed",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = AmberWarning
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showOfflineLockDialog = false
+                        onOpenStreakSheet()
+                    }
+                ) {
+                    Text("View My Streak")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showOfflineLockDialog = false }) {
+                    Text("Got It")
+                }
             }
         )
     }

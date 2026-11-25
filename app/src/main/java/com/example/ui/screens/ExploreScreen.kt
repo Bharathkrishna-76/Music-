@@ -63,6 +63,7 @@ fun ExploreScreen(
     searchQuery: String,
     sortOption: SongSortOption,
     selectedGenre: String?,
+    selectedLanguage: String? = null,
     filteredSongs: List<Song>,
     currentSongId: String?,
     isPlaying: Boolean,
@@ -73,6 +74,7 @@ fun ExploreScreen(
     onSearchQueryChange: (String) -> Unit,
     onSortChange: (SongSortOption) -> Unit,
     onGenreSelect: (String?) -> Unit,
+    onLanguageSelect: (String?) -> Unit = {},
     onPlaySong: (Song, List<Song>) -> Unit,
     onAlbumClick: (Album) -> Unit,
     onArtistClick: (Artist) -> Unit,
@@ -210,6 +212,36 @@ fun ExploreScreen(
                                     selected = selectedGenre == genre,
                                     onClick = { onGenreSelect(if (selectedGenre == genre) null else genre) },
                                     modifier = Modifier.testTag("genre_chip_$genre")
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (data.languages.isNotEmpty()) {
+                    item {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = horizPad),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            item {
+                                NeumorphicChip(
+                                    label = "All Languages",
+                                    selected = selectedLanguage == null,
+                                    onClick = { onLanguageSelect(null) },
+                                    modifier = Modifier.testTag("language_chip_all")
+                                )
+                            }
+                            items(data.languages) { lang ->
+                                NeumorphicChip(
+                                    label = lang,
+                                    selected = selectedLanguage.equals(lang, ignoreCase = true),
+                                    onClick = {
+                                        onLanguageSelect(
+                                            if (selectedLanguage.equals(lang, ignoreCase = true)) null else lang
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("language_chip_$lang")
                                 )
                             }
                         }

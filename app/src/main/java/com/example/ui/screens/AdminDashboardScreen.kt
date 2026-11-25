@@ -1,6 +1,10 @@
 package com.example.ui.screens
 
+import android.app.Activity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.spring
@@ -28,6 +32,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.Add
@@ -40,11 +45,14 @@ import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.LibraryAdd
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.OndemandVideo
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -58,6 +66,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -75,11 +84,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.domain.drive.DriveLinkParser
 import com.example.domain.model.Album
 import com.example.domain.model.Artist
 import com.example.domain.model.FeaturedPlaylist
 import com.example.domain.model.Song
 import com.example.domain.model.UiState
+import com.example.domain.model.VideoPlaylist
+import com.example.domain.model.VideoSong
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.LocalResponsiveWindowInfo
 import com.example.ui.components.NeumorphicButton
@@ -113,6 +125,12 @@ private sealed interface DeleteTarget {
     data class PlaylistTarget(val playlist: FeaturedPlaylist) : DeleteTarget {
         override val label: String get() = playlist.name
     }
+    data class VideoTarget(val video: VideoSong) : DeleteTarget {
+        override val label: String get() = video.title
+    }
+    data class VideoPlaylistTarget(val playlist: VideoPlaylist) : DeleteTarget {
+        override val label: String get() = playlist.name
+    }
 }
 
 @Composable
@@ -130,6 +148,32 @@ fun AdminDashboardScreen(
     val responsive = LocalResponsiveWindowInfo.current
     val horizontalPad = responsive.horizontalPadding
     val batchProgress by adminViewModel.batchUploadProgress.collectAsStateWithLifecycle()
+    val batchFraction by adminViewModel.batchUploadFraction.collectAsStateWithLifecycle()
+    val coverUploadState by adminViewModel.coverUploadState.collectAsStateWithLifecycle()
+    val audioUploadState by adminViewModel.audioUploadState.collectAsStateWithLifecycle()
+    val apkUploadState by adminViewModel.apkUploadState.collectAsStateWithLifecycle()
+    val appReleaseConfig by adminViewModel.appReleaseConfig.collectAsStateWithLifecycle()
+    val pendingDriveConsent by adminViewModel.pendingDriveConsent.collectAsStateWithLifecycle()
+
+    val driveConsentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        adminViewModel.onDriveConsentResult(
+            context = context,
+            resultOk = result.resultCode == Activity.RESULT_OK,
+            data = result.data
+        )
+    }
+
+    LaunchedEffect(pendingDriveConsent) {
+        val intentSender = pendingDriveConsent ?: return@LaunchedEffect
+        runCatching {
+            driveConsentLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
+        }.onFailure {
+            adminViewModel.clearPendingDriveConsent()
+            adminViewModel.onDriveConsentResult(context, resultOk = false, data = null)
+        }
+    }
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var searchQuery by remember { mutableStateOf("") }
@@ -146,6 +190,12 @@ fun AdminDashboardScreen(
 
     var showPlaylistSheet by remember { mutableStateOf(false) }
     var editingPlaylist by remember { mutableStateOf<FeaturedPlaylist?>(null) }
+
+    var showVideoSheet by remember { mutableStateOf(false) }
+    var editingVideo by remember { mutableStateOf<VideoSong?>(null) }
+
+    var showVideoPlaylistSheet by remember { mutableStateOf(false) }
+    var editingVideoPlaylist by remember { mutableStateOf<VideoPlaylist?>(null) }
 
     var pendingDelete by remember { mutableStateOf<DeleteTarget?>(null) }
 
@@ -216,7 +266,10 @@ fun AdminDashboardScreen(
                         }
                     } else if (selectedTab == 1) {
                         NeumorphicButton(
-                            onClick = { showBatchSheet = true },
+                            onClick = {
+                                adminViewModel.resetUploadStates()
+                                showBatchSheet = true
+                            },
                             isAccent = false,
                             cornerRadius = 14.dp,
                             contentPadding = PaddingValues(horizontal = if (responsive.isSmallWidth) 8.dp else 10.dp, vertical = 10.dp),
@@ -226,47 +279,70 @@ fun AdminDashboardScreen(
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("Group", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, maxLines = 1)
                         }
+                    } else if (selectedTab == 2) {
+                        NeumorphicButton(
+                            onClick = {
+                                editingVideoPlaylist = null
+                                showVideoPlaylistSheet = true
+                            },
+                            isAccent = false,
+                            cornerRadius = 14.dp,
+                            contentPadding = PaddingValues(horizontal = if (responsive.isSmallWidth) 8.dp else 10.dp, vertical = 10.dp),
+                            modifier = Modifier.testTag("admin_add_video_playlist_button")
+                        ) {
+                            Icon(Icons.Filled.PlaylistPlay, contentDescription = null, modifier = Modifier.size(16.dp), tint = RoseFavourite)
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Playlist", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        }
                     }
 
-                    NeumorphicButton(
-                        onClick = {
-                            when (selectedTab) {
-                                0, 1 -> {
-                                    editingSong = null
-                                    showSongSheet = true
+                    if (selectedTab != 6) {
+                        NeumorphicButton(
+                            onClick = {
+                                adminViewModel.resetUploadStates()
+                                when (selectedTab) {
+                                    0, 1 -> {
+                                        editingSong = null
+                                        showSongSheet = true
+                                    }
+                                    2 -> {
+                                        editingVideo = null
+                                        showVideoSheet = true
+                                    }
+                                    3 -> {
+                                        editingAlbum = null
+                                        showAlbumSheet = true
+                                    }
+                                    4 -> {
+                                        editingArtist = null
+                                        showArtistSheet = true
+                                    }
+                                    else -> {
+                                        editingPlaylist = null
+                                        showPlaylistSheet = true
+                                    }
                                 }
-                                2 -> {
-                                    editingAlbum = null
-                                    showAlbumSheet = true
-                                }
-                                3 -> {
-                                    editingArtist = null
-                                    showArtistSheet = true
-                                }
-                                else -> {
-                                    editingPlaylist = null
-                                    showPlaylistSheet = true
-                                }
-                            }
-                        },
-                        isAccent = true,
-                        cornerRadius = 14.dp,
-                        contentPadding = PaddingValues(horizontal = if (responsive.isSmallWidth) 10.dp else 12.dp, vertical = 10.dp),
-                        modifier = Modifier.testTag("admin_add_entity_button")
-                    ) {
-                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(17.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = when (selectedTab) {
-                                0, 1 -> "Track"
-                                2 -> "Album"
-                                3 -> "Artist"
-                                else -> "Playlist"
                             },
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1
-                        )
+                            isAccent = true,
+                            cornerRadius = 14.dp,
+                            contentPadding = PaddingValues(horizontal = if (responsive.isSmallWidth) 10.dp else 12.dp, vertical = 10.dp),
+                            modifier = Modifier.testTag("admin_add_entity_button")
+                        ) {
+                            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(17.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = when (selectedTab) {
+                                    0, 1 -> "Track"
+                                    2 -> "Video"
+                                    3 -> "Album"
+                                    4 -> "Artist"
+                                    else -> "Playlist"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
             }
@@ -329,9 +405,11 @@ fun AdminDashboardScreen(
                     val tabItems = listOf(
                         Triple("Analytics", null, Icons.Filled.BarChart),
                         Triple("Tracks", data.songs.size, Icons.Filled.LibraryMusic),
+                        Triple("Videos", data.videoSongs.size, Icons.Filled.OndemandVideo),
                         Triple("Albums", data.albums.size, Icons.Filled.Album),
                         Triple("Artists", data.artists.size, Icons.Filled.Person),
-                        Triple("Playlists", data.featuredPlaylists.size, Icons.AutoMirrored.Filled.QueueMusic)
+                        Triple("Playlists", data.featuredPlaylists.size, Icons.AutoMirrored.Filled.QueueMusic),
+                        Triple("App Update", null, Icons.Filled.SystemUpdate)
                     )
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = horizontalPad),
@@ -352,14 +430,14 @@ fun AdminDashboardScreen(
                                         modifier = Modifier.size(16.dp)
                                     )
                                 },
-                                modifier = Modifier.testTag("admin_tab_${label.lowercase()}")
+                                modifier = Modifier.testTag("admin_tab_${label.lowercase().replace(" ", "_")}")
                             )
                         }
                     }
                 }
 
-                // Compact KPI Strip + Search Bar on Catalog Management tabs (1..4)
-                if (selectedTab != 0) {
+                // Compact KPI Strip + Search Bar on Catalog Management tabs (1..5)
+                if (selectedTab in 1..5) {
                     item {
                         LazyRow(
                             contentPadding = PaddingValues(horizontal = horizontalPad),
@@ -424,9 +502,10 @@ fun AdminDashboardScreen(
                             placeholder = {
                                 Text(
                                     text = when (selectedTab) {
-                                        1 -> "Search tracks by title, artist or genre..."
-                                        2 -> "Search albums..."
-                                        3 -> "Search artists..."
+                                        1 -> "Search tracks by title, artist, genre or language..."
+                                        2 -> "Search YouTube video songs & video playlists..."
+                                        3 -> "Search albums..."
+                                        4 -> "Search artists..."
                                         else -> "Search playlists..."
                                     },
                                     maxLines = 1,
@@ -466,7 +545,8 @@ fun AdminDashboardScreen(
                             searchQuery.isBlank() ||
                                 it.title.contains(searchQuery, ignoreCase = true) ||
                                 it.artistName.contains(searchQuery, ignoreCase = true) ||
-                                it.genre.contains(searchQuery, ignoreCase = true)
+                                it.genre.contains(searchQuery, ignoreCase = true) ||
+                                it.language.contains(searchQuery, ignoreCase = true)
                         }
                         if (filteredSongs.isEmpty()) {
                             item {
@@ -496,6 +576,70 @@ fun AdminDashboardScreen(
                     }
 
                     2 -> {
+                        if (data.videoPlaylists.isNotEmpty()) {
+                            item {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(
+                                        text = "Video Playlists (${data.videoPlaylists.size})",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = neu.textPrimary,
+                                        modifier = Modifier.padding(horizontal = horizontalPad)
+                                    )
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = horizontalPad),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        items(data.videoPlaylists, key = { it.id }) { vpl ->
+                                            AdminVideoPlaylistMiniCard(
+                                                playlist = vpl,
+                                                onEdit = {
+                                                    editingVideoPlaylist = vpl
+                                                    showVideoPlaylistSheet = true
+                                                },
+                                                onDelete = { pendingDelete = DeleteTarget.VideoPlaylistTarget(vpl) }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        val filteredVideos = data.videoSongs.filter {
+                            searchQuery.isBlank() ||
+                                it.title.contains(searchQuery, ignoreCase = true) ||
+                                it.artistName.contains(searchQuery, ignoreCase = true) ||
+                                it.language.contains(searchQuery, ignoreCase = true) ||
+                                (it.playlistName?.contains(searchQuery, ignoreCase = true) == true)
+                        }
+                        if (filteredVideos.isEmpty()) {
+                            item {
+                                EmptyStateCard(
+                                    title = if (data.videoSongs.isEmpty()) "No YouTube Video Songs Yet" else "No Matching Videos",
+                                    subtitle = if (data.videoSongs.isEmpty()) {
+                                        "Tap + Video above to paste a YouTube channel link, auto-fetch thumbnail, and publish with playlists."
+                                    } else {
+                                        "Try clearing or refining your search query."
+                                    }
+                                )
+                            }
+                        } else {
+                            items(filteredVideos, key = { it.id }) { video ->
+                                AdminVideoSongCard(
+                                    video = video,
+                                    onOpenYouTube = { openYouTubeVideo(context, video.youtubeUrl) },
+                                    onTogglePublished = { adminViewModel.toggleVideoSongPublished(video) },
+                                    onEdit = {
+                                        editingVideo = video
+                                        showVideoSheet = true
+                                    },
+                                    onDelete = { pendingDelete = DeleteTarget.VideoTarget(video) }
+                                )
+                            }
+                        }
+                    }
+
+                    3 -> {
                         val filteredAlbums = data.albums.filter {
                             searchQuery.isBlank() ||
                                 it.title.contains(searchQuery, ignoreCase = true) ||
@@ -524,7 +668,7 @@ fun AdminDashboardScreen(
                         }
                     }
 
-                    3 -> {
+                    4 -> {
                         val filteredArtists = data.artists.filter {
                             searchQuery.isBlank() ||
                                 it.name.contains(searchQuery, ignoreCase = true) ||
@@ -553,7 +697,7 @@ fun AdminDashboardScreen(
                         }
                     }
 
-                    4 -> {
+                    5 -> {
                         val filteredPlaylists = data.featuredPlaylists.filter {
                             searchQuery.isBlank() ||
                                 it.name.contains(searchQuery, ignoreCase = true)
@@ -580,6 +724,34 @@ fun AdminDashboardScreen(
                             }
                         }
                     }
+
+                    6 -> {
+                        item(key = "admin_app_updates_tab") {
+                            AdminAppUpdatesTabContent(
+                                currentRelease = appReleaseConfig,
+                                apkUploadState = apkUploadState,
+                                isSaving = isSaving,
+                                onUploadApkToDrive = { apkUri, onUploaded ->
+                                    adminViewModel.uploadApkReleaseToDrive(
+                                        context = context,
+                                        apkUri = apkUri
+                                    ) { result ->
+                                        onUploaded(result)
+                                    }
+                                },
+                                onSaveRelease = { code, name, url, notes, mandatory, active ->
+                                    adminViewModel.saveAppReleaseConfig(
+                                        latestVersionCode = code,
+                                        latestVersionName = name,
+                                        downloadUrl = url,
+                                        releaseNotes = notes,
+                                        isMandatory = mandatory,
+                                        isActive = active
+                                    )
+                                }
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -592,12 +764,15 @@ fun AdminDashboardScreen(
                 existingSong = editingSong,
                 artists = successData.artists,
                 albums = successData.albums,
+                featuredPlaylists = successData.featuredPlaylists,
                 isSaving = isSaving,
+                coverUploadState = coverUploadState,
+                audioUploadState = audioUploadState,
                 adminViewModel = adminViewModel,
                 onPreviewSong = onPreviewSong,
-                onDismiss = { showSongSheet = false },
-                onPickCover = { uri ->
-                    adminViewModel.copyPickedCoverImageToAppStorage(context, uri)
+                onDismiss = {
+                    adminViewModel.resetUploadStates()
+                    showSongSheet = false
                 }
             )
         }
@@ -609,10 +784,12 @@ fun AdminDashboardScreen(
                 featuredPlaylists = successData.featuredPlaylists,
                 isSaving = isSaving,
                 batchProgress = batchProgress,
+                batchFraction = batchFraction,
+                coverUploadState = coverUploadState,
                 adminViewModel = adminViewModel,
-                onDismiss = { showBatchSheet = false },
-                onPickCover = { uri ->
-                    adminViewModel.copyPickedCoverImageToAppStorage(context, uri)
+                onDismiss = {
+                    adminViewModel.resetUploadStates()
+                    showBatchSheet = false
                 }
             )
         }
@@ -621,8 +798,12 @@ fun AdminDashboardScreen(
             ArtistEditorSheet(
                 existingArtist = editingArtist,
                 isSaving = isSaving,
-                onDismiss = { showArtistSheet = false },
-                onPickPhoto = { uri -> adminViewModel.copyPickedCoverImageToAppStorage(context, uri) },
+                coverUploadState = coverUploadState,
+                adminViewModel = adminViewModel,
+                onDismiss = {
+                    adminViewModel.resetUploadStates()
+                    showArtistSheet = false
+                },
                 onSave = { name, bio, photo, genre ->
                     adminViewModel.saveArtist(
                         name = name,
@@ -631,6 +812,7 @@ fun AdminDashboardScreen(
                         genre = genre,
                         existingArtist = editingArtist
                     ) {
+                        adminViewModel.resetUploadStates()
                         showArtistSheet = false
                     }
                 }
@@ -642,9 +824,12 @@ fun AdminDashboardScreen(
                 existingAlbum = editingAlbum,
                 artists = successData.artists,
                 isSaving = isSaving,
+                coverUploadState = coverUploadState,
                 adminViewModel = adminViewModel,
-                onDismiss = { showAlbumSheet = false },
-                onPickCover = { uri -> adminViewModel.copyPickedCoverImageToAppStorage(context, uri) },
+                onDismiss = {
+                    adminViewModel.resetUploadStates()
+                    showAlbumSheet = false
+                },
                 onSave = { title, artist, cover, date, genre ->
                     adminViewModel.saveAlbum(
                         context = context,
@@ -655,6 +840,7 @@ fun AdminDashboardScreen(
                         genre = genre,
                         existingAlbum = editingAlbum
                     ) {
+                        adminViewModel.resetUploadStates()
                         showAlbumSheet = false
                     }
                 }
@@ -666,8 +852,12 @@ fun AdminDashboardScreen(
                 existingPlaylist = editingPlaylist,
                 songs = successData.songs,
                 isSaving = isSaving,
-                onDismiss = { showPlaylistSheet = false },
-                onPickCover = { uri -> adminViewModel.copyPickedCoverImageToAppStorage(context, uri) },
+                coverUploadState = coverUploadState,
+                adminViewModel = adminViewModel,
+                onDismiss = {
+                    adminViewModel.resetUploadStates()
+                    showPlaylistSheet = false
+                },
                 onSave = { name, desc, cover, songIds ->
                     adminViewModel.saveFeaturedPlaylist(
                         context = context,
@@ -677,7 +867,38 @@ fun AdminDashboardScreen(
                         songIds = songIds,
                         existingPlaylist = editingPlaylist
                     ) {
+                        adminViewModel.resetUploadStates()
                         showPlaylistSheet = false
+                    }
+                }
+            )
+        }
+
+        if (showVideoSheet) {
+            VideoSongEditorSheet(
+                existingVideo = editingVideo,
+                videoPlaylists = successData.videoPlaylists,
+                isSaving = isSaving,
+                adminViewModel = adminViewModel,
+                onDismiss = { showVideoSheet = false }
+            )
+        }
+
+        if (showVideoPlaylistSheet) {
+            VideoPlaylistEditorSheet(
+                existingPlaylist = editingVideoPlaylist,
+                allVideos = successData.videoSongs,
+                isSaving = isSaving,
+                onDismiss = { showVideoPlaylistSheet = false },
+                onSave = { name, desc, thumb, videoIds ->
+                    adminViewModel.saveVideoPlaylist(
+                        name = name,
+                        description = desc,
+                        thumbnailUrl = thumb,
+                        videoIds = videoIds,
+                        existingPlaylist = editingVideoPlaylist
+                    ) {
+                        showVideoPlaylistSheet = false
                     }
                 }
             )
@@ -701,6 +922,8 @@ fun AdminDashboardScreen(
                             is DeleteTarget.AlbumTarget -> adminViewModel.deleteAlbum(target.album.id)
                             is DeleteTarget.ArtistTarget -> adminViewModel.deleteArtist(target.artist.id)
                             is DeleteTarget.PlaylistTarget -> adminViewModel.deleteFeaturedPlaylist(target.playlist.id)
+                            is DeleteTarget.VideoTarget -> adminViewModel.deleteVideoSong(target.video.id)
+                            is DeleteTarget.VideoPlaylistTarget -> adminViewModel.deleteVideoPlaylist(target.playlist.id)
                         }
                         pendingDelete = null
                     }
@@ -822,7 +1045,11 @@ private fun AdminSongCard(
                         }
                     }
                     Text(
-                        text = "${song.artistName} • ${song.genre}",
+                        text = buildString {
+                            append(song.artistName)
+                            if (song.genre.isNotBlank()) append(" • ${song.genre}")
+                            if (song.language.isNotBlank()) append(" • ${song.language}")
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -833,6 +1060,15 @@ private fun AdminSongCard(
                             text = "Album: ${song.albumTitle}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (DriveLinkParser.isLocalDeviceUri(song.coverImageUrl)) {
+                        Text(
+                            text = "Local cover only • Edit & re-pick to upload to Drive",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = AmberWarning,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -890,6 +1126,167 @@ private fun AdminSongCard(
 }
 
 @Composable
+private fun AdminVideoPlaylistMiniCard(
+    playlist: VideoPlaylist,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit
+) {
+    NeumorphicCard(
+        onClick = onEdit,
+        cornerRadius = 16.dp,
+        accentBorder = RoseFavourite.copy(alpha = 0.25f),
+        modifier = Modifier.width(210.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            ResonanceArtwork(
+                imageUrl = playlist.thumbnailUrl,
+                contentDescription = playlist.name,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.size(width = 56.dp, height = 38.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = playlist.name,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${playlist.videoIds.size} video(s)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            IconButton(
+                onClick = onDelete,
+                modifier = Modifier.size(32.dp)
+            ) {
+                Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete playlist", tint = RoseFavourite, modifier = Modifier.size(18.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminVideoSongCard(
+    video: VideoSong,
+    onOpenYouTube: () -> Unit,
+    onTogglePublished: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val responsive = LocalResponsiveWindowInfo.current
+    NeumorphicCard(
+        onClick = onEdit,
+        cornerRadius = 20.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = responsive.horizontalPadding)
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                ResonanceArtwork(
+                    imageUrl = video.thumbnailUrl,
+                    contentDescription = video.title,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.size(width = 88.dp, height = 54.dp)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = video.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = if (video.isPublished) EmeraldSuccess.copy(alpha = 0.18f) else AmberWarning.copy(alpha = 0.18f)
+                        ) {
+                            Text(
+                                text = if (video.isPublished) "LIVE" else "DRAFT",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (video.isPublished) EmeraldSuccess else AmberWarning,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = listOfNotNull(
+                            video.artistName.takeIf { it.isNotBlank() },
+                            video.genre.takeIf { it.isNotBlank() },
+                            video.language.takeIf { it.isNotBlank() }
+                        ).joinToString(" • "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (!video.playlistName.isNullOrBlank()) {
+                        Text(
+                            text = "Video Playlist: ${video.playlistName}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = RoseFavourite,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onOpenYouTube, modifier = Modifier.minimumInteractiveComponentSize()) {
+                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Open on YouTube", tint = RoseFavourite)
+                    }
+                    IconButton(onClick = onEdit, modifier = Modifier.minimumInteractiveComponentSize()) {
+                        Icon(Icons.Filled.Edit, contentDescription = "Edit video", tint = MaterialTheme.colorScheme.primary)
+                    }
+                    IconButton(onClick = onDelete, modifier = Modifier.minimumInteractiveComponentSize()) {
+                        Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete video", tint = RoseFavourite)
+                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = if (video.isPublished) "Published" else "Draft",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Switch(
+                        checked = video.isPublished,
+                        onCheckedChange = { onTogglePublished() }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun AdminCatalogEntityCard(
     imageUrl: String,
     title: String,
@@ -930,6 +1327,15 @@ private fun AdminCatalogEntityCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (DriveLinkParser.isLocalDeviceUri(imageUrl)) {
+                    Text(
+                        text = "Local image only • Tap to upload to Drive",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = AmberWarning,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
             IconButton(
                 onClick = onEdit,

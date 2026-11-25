@@ -13,9 +13,12 @@ import com.example.data.local.LocalPlaylistEntity
 import com.example.data.remote.MusicCatalogRepository
 import com.example.data.remote.UserLibraryRepository
 import com.example.data.remote.unwrapFirestoreException
+import com.example.domain.drive.DriveLinkParser
 import com.example.domain.model.Album
+import com.example.domain.model.AppReleaseConfig
 import com.example.domain.model.Artist
 import com.example.domain.model.AudioQuality
+import com.example.domain.model.CatalogCoverEnricher
 import com.example.domain.model.FeaturedPlaylist
 import com.example.domain.model.PlayHistoryEntry
 import com.example.domain.model.Song
@@ -23,6 +26,8 @@ import com.example.domain.model.SongSortOption
 import com.example.domain.model.UiState
 import com.example.domain.model.UserListeningStats
 import com.example.domain.model.UserPlaylist
+import com.example.domain.model.VideoPlaylist
+import com.example.domain.model.VideoSong
 import com.example.domain.streak.StreakAchievementEngine
 import com.example.domain.streak.StreakCelebration
 import com.example.service.OfflineDownloadManager
@@ -51,7 +56,10 @@ data class CatalogDashboardData(
     val recentlyAdded: List<Song> = emptyList(),
     val newReleases: List<Album> = emptyList(),
     val popularAlbums: List<Album> = emptyList(),
-    val genres: List<String> = emptyList()
+    val genres: List<String> = emptyList(),
+    val languages: List<String> = emptyList(),
+    val videoSongs: List<VideoSong> = emptyList(),
+    val videoPlaylists: List<VideoPlaylist> = emptyList()
 )
 
 class CatalogViewModel(
@@ -72,6 +80,9 @@ class CatalogViewModel(
 
     private val _selectedGenre = MutableStateFlow<String?>(null)
     val selectedGenre: StateFlow<String?> = _selectedGenre.asStateFlow()
+
+    private val _selectedLanguage = MutableStateFlow<String?>(null)
+    val selectedLanguage: StateFlow<String?> = _selectedLanguage.asStateFlow()
 
     private val _extraPagedSongs = MutableStateFlow<List<Song>>(emptyList())
     private var lastPageCursor: DocumentSnapshot? = null
@@ -99,6 +110,7 @@ class CatalogViewModel(
                     albumId = s.albumId,
                     albumTitle = s.albumTitle,
                     genre = s.genre,
+                    language = s.language,
                     coverImageUrl = s.coverImageUrl,
                     durationMs = s.durationMs,
                     lyrics = s.lyrics,
@@ -113,37 +125,69 @@ class CatalogViewModel(
             viewModelScope.launch { runCatching { cachedCatalogDao.upsertAll(entities) } }
         }
 
-    val dashboardState: StateFlow<UiState<CatalogDashboardData>> = combine(
+    private val videoBundleFlow = combine(
+        catalogRepository.observePublishedVideoSongs().catch { emit(emptyList()) },
+        catalogRepository.observePublishedVideoPlaylists().catch { emit(emptyList()) }
+    ) { videos, videoPlaylists ->
+        videos to videoPlaylists
+    }
+
+    private fun isPublicCoverUrl(url: String?): Boolean = CatalogCoverEnricher.isPublicCoverUrl(url)
+
+    private val coreCatalogFlow = combine(
         songsFlow,
         catalogRepository.observePublishedAlbums(),
         catalogRepository.observePublishedArtists(),
         catalogRepository.observeFeaturedPlaylists(),
         _extraPagedSongs
     ) { songs, albums, artists, featuredPlaylists, extra ->
-        val allSongs = (songs + extra).distinctBy { it.id }
+        val rawSongs = (songs + extra).distinctBy { it.id }
+        val enriched = CatalogCoverEnricher.enrich(
+            songs = rawSongs,
+            albums = albums,
+            artists = artists,
+            featuredPlaylists = featuredPlaylists
+        )
+        val allSongs = enriched.songs
+        val enrichedAlbums = enriched.albums
+        val enrichedArtists = enriched.artists
+        val enrichedFeaturedPlaylists = enriched.featuredPlaylists
+
         val sortedRecent = allSongs.sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
         val trendingToday = allSongs.sortedByDescending { it.playsToday }.take(10)
         val trendingWeek = allSongs.sortedByDescending { it.playsWeek }.take(10)
         val trendingMonth = allSongs.sortedByDescending { it.playsMonth }.take(10)
         val albumPlayMap = allSongs.groupBy { it.albumId ?: "" }
             .mapValues { (_, list) -> list.sumOf { it.playCount } }
-        val popularAlbums = albums.sortedByDescending { albumPlayMap[it.id] ?: 0L }
-        val newReleases = albums.sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+        val popularAlbums = enrichedAlbums.sortedByDescending { albumPlayMap[it.id] ?: 0L }
+        val newReleases = enrichedAlbums.sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
         val genres = allSongs.map { it.genre }.filter { it.isNotBlank() }.distinct().sorted()
+        val languages = allSongs.map { it.language.trim() }.filter { it.isNotBlank() }.distinct().sorted()
 
+        CatalogDashboardData(
+            songs = allSongs,
+            albums = enrichedAlbums,
+            artists = enrichedArtists,
+            featuredPlaylists = enrichedFeaturedPlaylists,
+            trendingToday = trendingToday,
+            trendingWeek = trendingWeek,
+            trendingMonth = trendingMonth,
+            recentlyAdded = sortedRecent,
+            newReleases = newReleases,
+            popularAlbums = popularAlbums,
+            genres = genres,
+            languages = languages
+        )
+    }
+
+    val dashboardState: StateFlow<UiState<CatalogDashboardData>> = combine(
+        coreCatalogFlow,
+        videoBundleFlow
+    ) { base, (videos, videoPlaylists) ->
         UiState.Success(
-            CatalogDashboardData(
-                songs = allSongs,
-                albums = albums,
-                artists = artists,
-                featuredPlaylists = featuredPlaylists,
-                trendingToday = trendingToday,
-                trendingWeek = trendingWeek,
-                trendingMonth = trendingMonth,
-                recentlyAdded = sortedRecent,
-                newReleases = newReleases,
-                popularAlbums = popularAlbums,
-                genres = genres
+            base.copy(
+                videoSongs = videos,
+                videoPlaylists = videoPlaylists
             )
         ) as UiState<CatalogDashboardData>
     }.catch { error ->
@@ -158,9 +202,17 @@ class CatalogViewModel(
         initialValue = UiState.Loading
     )
 
+    val appReleaseConfig: StateFlow<AppReleaseConfig?> = catalogRepository.observeAppReleaseConfig()
+        .catch { emit(null) }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = null
+        )
+
     val cachedOfflineSongs: StateFlow<List<Song>> = cachedCatalogDao.observeCachedSongs()
         .map { list ->
-            list.map { c ->
+            val mapped = list.map { c ->
                 Song(
                     id = c.songId,
                     title = c.title,
@@ -169,6 +221,7 @@ class CatalogViewModel(
                     albumId = c.albumId,
                     albumTitle = c.albumTitle,
                     genre = c.genre,
+                    language = c.language,
                     coverImageUrl = c.coverImageUrl,
                     durationMs = c.durationMs,
                     lyrics = c.lyrics,
@@ -180,6 +233,7 @@ class CatalogViewModel(
                     playCount = c.playCount
                 )
             }
+            CatalogCoverEnricher.enrichSongsOnly(mapped)
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
@@ -202,14 +256,48 @@ class CatalogViewModel(
                 )
             }
         },
-        libraryRepository.observeUserPlaylists(currentUserId).catch { emit(emptyList()) }
-    ) { localPls, remotePls ->
-        (localPls + remotePls).distinctBy { it.id }
+        libraryRepository.observeUserPlaylists(currentUserId).catch { emit(emptyList()) },
+        coreCatalogFlow.catch { emit(CatalogDashboardData()) }
+    ) { localPls, remotePls, catalog ->
+        val songById = catalog.songs.associateBy { it.id }
+        (localPls + remotePls).distinctBy { it.id }.map { pl ->
+            if (isPublicCoverUrl(pl.coverImageUrl)) {
+                pl
+            } else {
+                val firstSongCover = pl.songIds.firstNotNullOfOrNull { id ->
+                    songById[id]?.coverImageUrl?.takeIf { isPublicCoverUrl(it) }
+                } ?: pl.songIds.firstNotNullOfOrNull { id ->
+                    songById[id]?.coverImageUrl?.takeIf { it.isNotBlank() }
+                }
+                if (!firstSongCover.isNullOrBlank()) pl.copy(coverImageUrl = firstSongCover) else pl
+            }
+        }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
-    val playHistory: StateFlow<List<PlayHistoryEntry>> = libraryRepository.observePlayHistory(currentUserId)
-        .catch { emit(emptyList()) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+    val playHistory: StateFlow<List<PlayHistoryEntry>> = combine(
+        libraryRepository.observePlayHistory(currentUserId).catch { emit(emptyList()) },
+        coreCatalogFlow.catch { emit(CatalogDashboardData()) }
+    ) { history, catalog ->
+        val songById = catalog.songs.associateBy { it.id }
+        history.map { entry ->
+            val liveSong = songById[entry.songId]
+            if (liveSong != null) {
+                val resolvedCover = when {
+                    isPublicCoverUrl(liveSong.coverImageUrl) -> liveSong.coverImageUrl
+                    isPublicCoverUrl(entry.coverImageUrl) -> entry.coverImageUrl
+                    liveSong.coverImageUrl.isNotBlank() -> liveSong.coverImageUrl
+                    else -> entry.coverImageUrl
+                }
+                entry.copy(
+                    songTitle = liveSong.title.ifBlank { entry.songTitle },
+                    artistName = liveSong.artistName.ifBlank { entry.artistName },
+                    coverImageUrl = resolvedCover
+                )
+            } else {
+                entry
+            }
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     val downloads: StateFlow<List<DownloadedSongEntity>> = downloadManager.observeDownloads()
         .catch { emit(emptyList()) }
@@ -251,6 +339,10 @@ class CatalogViewModel(
 
     fun setSelectedGenre(genre: String?) {
         _selectedGenre.value = genre
+    }
+
+    fun setSelectedLanguage(language: String?) {
+        _selectedLanguage.value = language
     }
 
     fun loadNextSongsPage() {
@@ -321,12 +413,14 @@ class CatalogViewModel(
     fun createPlaylistAndAddSong(name: String, songId: String) {
         val cleanName = name.trim()
         if (cleanName.isBlank()) return
+        val initialCover = (dashboardState.value as? UiState.Success)
+            ?.data?.songs?.firstOrNull { it.id == songId }?.coverImageUrl.orEmpty()
         viewModelScope.launch {
             val resolvedId = if (!currentUserId.startsWith("guest")) {
                 runCatching {
                     val id = libraryRepository.createPlaylist(cleanName)
                     libraryRepository.addSongToPlaylist(
-                        UserPlaylist(id = id, userId = currentUserId, name = cleanName, songIds = emptyList()),
+                        UserPlaylist(id = id, userId = currentUserId, name = cleanName, coverImageUrl = initialCover, songIds = emptyList()),
                         songId
                     )
                     id
@@ -339,7 +433,7 @@ class CatalogViewModel(
                     LocalPlaylistEntity(
                         playlistId = resolvedId,
                         name = cleanName,
-                        coverImageUrl = "",
+                        coverImageUrl = initialCover,
                         songIdsCsv = songId,
                         createdAtMs = System.currentTimeMillis()
                     )
@@ -463,6 +557,13 @@ class CatalogViewModel(
         backendBaseUrl: String,
         allowPublicTestingMode: Boolean
     ) {
+        val currentStats = listeningStats.value
+        if (!StreakAchievementEngine.isOfflineDownloadUnlocked(currentStats)) {
+            val daysDone = StreakAchievementEngine.offlineUnlockProgressDays(currentStats)
+            _actionMessage.value =
+                "Offline playback unlocks after a 30-day continuous streak ($daysDone/30 days completed). Songs stay privately inside Resonance."
+            return
+        }
         downloadManager.startOrResumeDownload(
             song = song,
             preferredQuality = quality,
@@ -570,14 +671,17 @@ class CatalogViewModel(
     fun filterAndSortSongs(songs: List<Song>): List<Song> {
         val q = _searchQuery.value.trim().lowercase()
         val genreFilter = _selectedGenre.value
+        val languageFilter = _selectedLanguage.value
         val filtered = songs.filter { song ->
             val matchesGenre = genreFilter == null || song.genre.equals(genreFilter, ignoreCase = true)
+            val matchesLanguage = languageFilter == null || song.language.equals(languageFilter, ignoreCase = true)
             val matchesQuery = q.isEmpty() ||
                 song.title.lowercase().contains(q) ||
                 song.artistName.lowercase().contains(q) ||
                 (song.albumTitle?.lowercase()?.contains(q) == true) ||
-                song.genre.lowercase().contains(q)
-            matchesGenre && matchesQuery
+                song.genre.lowercase().contains(q) ||
+                song.language.lowercase().contains(q)
+            matchesGenre && matchesLanguage && matchesQuery
         }
         return when (_sortOption.value) {
             SongSortOption.RECENT -> filtered.sortedByDescending { it.createdAt ?: Timestamp(0, 0) }

@@ -36,8 +36,22 @@ class OfflineDownloadManager(
         .readTimeout(60, TimeUnit.SECONDS)
         .build()
 
+    /**
+     * Private app-internal storage vault inside the APK sandbox (`context.filesDir`).
+     * Never exposed to public Downloads/Music folders or external media scanners.
+     */
     private val downloadDir: File by lazy {
-        File(context.filesDir, "offline_audio").apply { mkdirs() }
+        File(context.filesDir, "resonance_vault").apply {
+            mkdirs()
+            val noMedia = File(this, ".nomedia")
+            if (!noMedia.exists()) {
+                runCatching { noMedia.createNewFile() }
+            }
+        }
+    }
+
+    private val legacyDownloadDir: File by lazy {
+        File(context.filesDir, "offline_audio")
     }
 
     fun observeDownloads(): Flow<List<DownloadedSongEntity>> = downloadDao.observeDownloads()
@@ -56,7 +70,8 @@ class OfflineDownloadManager(
         if (activeJobs[song.id]?.isActive == true) return
 
         val job = scope.launch {
-            val targetFile = File(downloadDir, "${song.id}.mp3")
+            val safeId = song.id.replace(Regex("[^a-zA-Z0-9_-]"), "_")
+            val targetFile = File(downloadDir, "${safeId}.rso")
             val existing = downloadDao.getById(song.id)
             val existingBytes = if (targetFile.exists()) targetFile.length() else 0L
 
@@ -82,6 +97,7 @@ class OfflineDownloadManager(
                     artistName = song.artistName,
                     albumTitle = song.albumTitle,
                     genre = song.genre,
+                    language = song.language,
                     coverImageUrl = song.coverImageUrl,
                     localFilePath = targetFile.absolutePath,
                     durationMs = song.durationMs,
@@ -154,6 +170,7 @@ class OfflineDownloadManager(
                                             artistName = song.artistName,
                                             albumTitle = song.albumTitle,
                                             genre = song.genre,
+                                            language = song.language,
                                             coverImageUrl = song.coverImageUrl,
                                             localFilePath = targetFile.absolutePath,
                                             durationMs = song.durationMs,
@@ -177,6 +194,7 @@ class OfflineDownloadManager(
                             artistName = song.artistName,
                             albumTitle = song.albumTitle,
                             genre = song.genre,
+                            language = song.language,
                             coverImageUrl = song.coverImageUrl,
                             localFilePath = targetFile.absolutePath,
                             durationMs = song.durationMs,
@@ -237,7 +255,12 @@ class OfflineDownloadManager(
         activeJobs.values.forEach { it.cancel() }
         activeJobs.clear()
         scope.launch {
-            downloadDir.listFiles()?.forEach { runCatching { it.delete() } }
+            downloadDir.listFiles()?.forEach { file ->
+                if (file.name != ".nomedia") runCatching { file.delete() }
+            }
+            if (legacyDownloadDir.exists()) {
+                legacyDownloadDir.listFiles()?.forEach { runCatching { it.delete() } }
+            }
             downloadDao.deleteAll()
         }
     }

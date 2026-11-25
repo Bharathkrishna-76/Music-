@@ -31,6 +31,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.ExpandLess
@@ -41,6 +43,7 @@ import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -55,6 +58,7 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.ModalBottomSheet
@@ -80,6 +84,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.filled.Crop
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.QueueMusic
+import com.example.data.remote.CompressedImageResult
 import com.example.domain.drive.DriveLinkParser
 import com.example.domain.model.Album
 import com.example.domain.model.Artist
@@ -90,11 +98,177 @@ import com.example.ui.components.ResonanceArtwork
 import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.CyanAccent
 import com.example.ui.theme.EmeraldSuccess
+import com.example.ui.theme.RoseFavourite
 import com.example.ui.viewmodel.AdminViewModel
+import com.example.ui.viewmodel.DriveUploadUiState
 
 private val QUICK_GENRES = listOf(
     "Original", "Electronic", "Ambient", "Lo-Fi", "Acoustic", "Pop", "Cinematic"
 )
+
+internal val QUICK_LANGUAGES = listOf(
+    "Kannada", "Hindi", "English", "Tamil", "Telugu", "Malayalam", "Punjabi", "Instrumental"
+)
+
+/**
+ * Reusable cover/title image selector that automatically compresses picked images and uploads them
+ * to Google Drive ("Resonance Studio/Covers") with public HTTPS URLs so artwork loads on all mobiles.
+ */
+@Composable
+fun DriveCoverArtPickerRow(
+    currentUrl: String,
+    fallbackPreviewUrl: String = "",
+    buttonLabelEmpty: String = "Choose, Crop & Upload",
+    buttonLabelFilled: String = "Crop & Replace Art",
+    urlFieldLabel: String = "Or Public Cover Image / Drive URL",
+    isCircularCrop: Boolean = false,
+    uploadState: DriveUploadUiState,
+    onUrlChange: (String) -> Unit,
+    onCompressedImageReady: (CompressedImageResult) -> Unit
+) {
+    var pendingCropUri by remember { mutableStateOf<Uri?>(null) }
+    val photoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            pendingCropUri = uri
+        }
+    }
+    val isUploading = uploadState is DriveUploadUiState.InProgress
+    val isLegacyLocal = DriveLinkParser.isLocalDeviceUri(currentUrl)
+
+    pendingCropUri?.let { uri ->
+        CoverImageCropDialog(
+            imageUri = uri,
+            isCircularGuide = isCircularCrop,
+            onDismiss = { pendingCropUri = null },
+            onCropped = { compressed ->
+                pendingCropUri = null
+                onCompressedImageReady(compressed)
+            }
+        )
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            ResonanceArtwork(
+                imageUrl = currentUrl.ifBlank { fallbackPreviewUrl },
+                contentDescription = "Artwork preview",
+                modifier = Modifier.size(72.dp)
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                OutlinedButton(
+                    enabled = !isUploading,
+                    onClick = {
+                        photoPicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .testTag("drive_cover_picker_button")
+                ) {
+                    if (isUploading) {
+                        CircularProgressIndicator(
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Uploading to Drive...", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    } else {
+                        Icon(Icons.Filled.Crop, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (currentUrl.isBlank()) buttonLabelEmpty else buttonLabelFilled,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = currentUrl,
+                    onValueChange = onUrlChange,
+                    label = { Text(urlFieldLabel) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+
+        when (uploadState) {
+            is DriveUploadUiState.InProgress -> {
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = CyanAccent
+                )
+                Text(
+                    text = uploadState.label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = CyanAccent
+                )
+            }
+            is DriveUploadUiState.Success -> {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(Icons.Filled.CloudDone, contentDescription = null, tint = EmeraldSuccess, modifier = Modifier.size(15.dp))
+                    Text(
+                        text = uploadState.message,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = EmeraldSuccess
+                    )
+                }
+            }
+            is DriveUploadUiState.Error -> {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(Icons.Filled.ErrorOutline, contentDescription = null, tint = RoseFavourite, modifier = Modifier.size(15.dp))
+                    Text(
+                        text = uploadState.message,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = RoseFavourite
+                    )
+                }
+            }
+            DriveUploadUiState.Idle -> Unit
+        }
+
+        if (isLegacyLocal) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = AmberWarning.copy(alpha = 0.14f),
+                border = BorderStroke(1.dp, AmberWarning.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Filled.WarningAmber, contentDescription = null, tint = AmberWarning, modifier = Modifier.size(18.dp))
+                    Text(
+                        text = "This uses a local phone path that won't display on other mobiles. Tap \"$buttonLabelFilled\" to auto-compress & store it on Google Drive.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = AmberWarning
+                    )
+                }
+            }
+        }
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -102,17 +276,19 @@ fun SongEditorSheet(
     existingSong: Song?,
     artists: List<Artist>,
     albums: List<Album>,
+    featuredPlaylists: List<FeaturedPlaylist>,
     isSaving: Boolean,
+    coverUploadState: DriveUploadUiState,
+    audioUploadState: DriveUploadUiState,
     adminViewModel: AdminViewModel,
     onPreviewSong: (Song) -> Unit,
-    onDismiss: () -> Unit,
-    onPickCover: (Uri) -> String?
+    onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     var title by remember(existingSong) { mutableStateOf(existingSong?.title.orEmpty()) }
-    var selectedArtist by remember(existingSong, artists) {
+    var selectedArtist by remember(existingSong) {
         mutableStateOf(
             artists.firstOrNull { it.id == existingSong?.artistId } ?: artists.firstOrNull()
         )
@@ -120,12 +296,35 @@ fun SongEditorSheet(
     var artistDropdownExpanded by remember { mutableStateOf(false) }
     var showQuickArtistDialog by remember { mutableStateOf(false) }
 
-    var selectedAlbum by remember(existingSong, albums) {
+    var selectedAlbum by remember(existingSong) {
         mutableStateOf(albums.firstOrNull { it.id == existingSong?.albumId })
     }
     var albumDropdownExpanded by remember { mutableStateOf(false) }
+    var showQuickAlbumDialog by remember { mutableStateOf(false) }
+
+    val selectedPlaylistIds = remember(existingSong?.id) {
+        mutableStateListOf<String>().apply {
+            val songId = existingSong?.id
+            if (!songId.isNullOrBlank()) {
+                featuredPlaylists.filter { it.songIds.contains(songId) }.forEach { add(it.id) }
+            }
+        }
+    }
+    var showQuickPlaylistDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(artists) {
+        if (selectedArtist == null) {
+            selectedArtist = artists.firstOrNull { it.id == existingSong?.artistId } ?: artists.firstOrNull()
+        }
+    }
+    LaunchedEffect(albums) {
+        if (selectedAlbum == null && existingSong?.albumId != null) {
+            selectedAlbum = albums.firstOrNull { it.id == existingSong.albumId }
+        }
+    }
 
     var genre by remember(existingSong) { mutableStateOf(existingSong?.genre.orEmpty().ifBlank { "Original" }) }
+    var language by remember(existingSong) { mutableStateOf(existingSong?.language.orEmpty()) }
     var driveInput by remember(existingSong) { mutableStateOf(existingSong?.publicTestFileId.orEmpty()) }
     var coverImageUrl by remember(existingSong) { mutableStateOf(existingSong?.coverImageUrl.orEmpty()) }
     var durationSecondsText by remember(existingSong) {
@@ -145,14 +344,24 @@ fun SongEditorSheet(
         }
     }
 
-    val photoPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
+    val audioFilePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
-            onPickCover(uri)?.let { coverImageUrl = it }
+            adminViewModel.uploadAudioFileToDrive(context, uri) { result ->
+                driveInput = result.fileId
+                if (title.isBlank()) {
+                    title = result.suggestedTitle
+                }
+                if (result.durationSeconds > 0L) {
+                    durationSecondsText = result.durationSeconds.toString()
+                }
+            }
         }
     }
 
+    val isUploading = coverUploadState is DriveUploadUiState.InProgress ||
+        audioUploadState is DriveUploadUiState.InProgress
     val parsedResult = remember(driveInput) { DriveLinkParser.extractAndValidate(driveInput) }
 
     ModalBottomSheet(
@@ -195,7 +404,7 @@ fun SongEditorSheet(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Paste a Google Drive link & publish straight to listeners",
+                            text = "Upload audio & compressed art straight to Google Drive",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -222,7 +431,7 @@ fun SongEditorSheet(
                     .padding(horizontal = 20.dp, vertical = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                // SECTION 1: Google Drive Audio Source
+                // SECTION 1: Direct In-App Audio Upload + Optional Manual Drive Link
                 Surface(
                     shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.surfaceContainer,
@@ -246,7 +455,7 @@ fun SongEditorSheet(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = "1. Google Drive Audio",
+                                text = "1. Track Audio (Google Drive)",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.primary
@@ -267,11 +476,94 @@ fun SongEditorSheet(
                             }
                         }
 
+                        // Primary In-App Direct Upload Button
+                        val isAudioUploading = audioUploadState is DriveUploadUiState.InProgress
+                        Button(
+                            enabled = !isAudioUploading && !isSaving,
+                            onClick = { audioFilePicker.launch(arrayOf("audio/*")) },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("admin_direct_audio_upload_button")
+                        ) {
+                            if (isAudioUploading) {
+                                CircularProgressIndicator(
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Uploading to Google Drive...", fontWeight = FontWeight.SemiBold)
+                            } else {
+                                Icon(Icons.Filled.CloudUpload, contentDescription = null, modifier = Modifier.size(19.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = if (driveInput.isBlank()) "Upload Audio from Device" else "Replace Audio from Device",
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+
+                        when (audioUploadState) {
+                            is DriveUploadUiState.InProgress -> {
+                                val pct = audioUploadState.progress
+                                if (pct != null) {
+                                    LinearProgressIndicator(
+                                        progress = { pct.coerceIn(0f, 1f) },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        color = CyanAccent
+                                    )
+                                } else {
+                                    LinearProgressIndicator(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        color = CyanAccent
+                                    )
+                                }
+                                Text(
+                                    text = audioUploadState.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = CyanAccent
+                                )
+                            }
+                            is DriveUploadUiState.Success -> {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(Icons.Filled.CloudDone, contentDescription = null, tint = EmeraldSuccess, modifier = Modifier.size(16.dp))
+                                    Text(
+                                        text = audioUploadState.message,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = EmeraldSuccess
+                                    )
+                                }
+                            }
+                            is DriveUploadUiState.Error -> {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(Icons.Filled.ErrorOutline, contentDescription = null, tint = RoseFavourite, modifier = Modifier.size(16.dp))
+                                    Text(
+                                        text = audioUploadState.message,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = RoseFavourite
+                                    )
+                                }
+                            }
+                            DriveUploadUiState.Idle -> Unit
+                        }
+
                         OutlinedTextField(
                             value = driveInput,
                             onValueChange = { driveInput = it },
-                            label = { Text("Drive Share Link or File ID *") },
-                            placeholder = { Text("https://drive.google.com/file/d/...") },
+                            label = { Text("Drive File ID or Share Link *") },
+                            placeholder = { Text("Auto-filled after upload, or paste Drive link") },
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
@@ -371,43 +663,24 @@ fun SongEditorSheet(
                             color = MaterialTheme.colorScheme.primary
                         )
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            ResonanceArtwork(
-                                imageUrl = coverImageUrl.ifBlank { selectedAlbum?.coverImageUrl.orEmpty() },
-                                contentDescription = "Cover preview",
-                                modifier = Modifier.size(72.dp)
-                            )
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                OutlinedButton(
-                                    onClick = {
-                                        photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                                    },
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .minimumInteractiveComponentSize()
-                                ) {
-                                    Icon(Icons.Filled.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(if (coverImageUrl.isBlank()) "Choose Cover Art" else "Replace Cover Art")
+                        DriveCoverArtPickerRow(
+                            currentUrl = coverImageUrl,
+                            fallbackPreviewUrl = selectedAlbum?.coverImageUrl.orEmpty(),
+                            buttonLabelEmpty = "Choose, Crop & Upload",
+                            buttonLabelFilled = "Crop & Replace Cover",
+                            urlFieldLabel = "Or Public Image / Drive URL",
+                            uploadState = coverUploadState,
+                            onUrlChange = { coverImageUrl = it },
+                            onCompressedImageReady = { compressed ->
+                                adminViewModel.uploadPreCompressedCoverToDrive(
+                                    context = context,
+                                    compressed = compressed,
+                                    labelPrefix = title.ifBlank { "song_cover" }
+                                ) { uploaded ->
+                                    coverImageUrl = uploaded.publicImageUrl
                                 }
-                                OutlinedTextField(
-                                    value = coverImageUrl,
-                                    onValueChange = { coverImageUrl = it },
-                                    label = { Text("Or Paste Image URL") },
-                                    singleLine = true,
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                )
                             }
-                        }
+                        )
 
                         OutlinedTextField(
                             value = title,
@@ -476,42 +749,62 @@ fun SongEditorSheet(
                             }
                         }
 
-                        // Optional Album Dropdown
-                        ExposedDropdownMenuBox(
-                            expanded = albumDropdownExpanded,
-                            onExpandedChange = { albumDropdownExpanded = it }
+                        // Optional Album Dropdown + Inline Custom Album Creation
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            OutlinedTextField(
-                                value = selectedAlbum?.title ?: "Single (No Album)",
-                                onValueChange = {},
-                                readOnly = true,
-                                label = { Text("Album (Optional)") },
-                                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = albumDropdownExpanded) },
+                            Box(modifier = Modifier.weight(1f)) {
+                                ExposedDropdownMenuBox(
+                                    expanded = albumDropdownExpanded,
+                                    onExpandedChange = { albumDropdownExpanded = it }
+                                ) {
+                                    OutlinedTextField(
+                                        value = selectedAlbum?.title ?: "Single (No Album)",
+                                        onValueChange = {},
+                                        readOnly = true,
+                                        label = { Text("Album (Optional)") },
+                                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = albumDropdownExpanded) },
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier
+                                            .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                                            .fillMaxWidth()
+                                    )
+                                    ExposedDropdownMenu(
+                                        expanded = albumDropdownExpanded,
+                                        onDismissRequest = { albumDropdownExpanded = false }
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = { Text("Single (No Album)") },
+                                            onClick = {
+                                                selectedAlbum = null
+                                                albumDropdownExpanded = false
+                                            }
+                                        )
+                                        albums.forEach { album ->
+                                            DropdownMenuItem(
+                                                text = { Text("${album.title} • ${album.artistName}") },
+                                                onClick = {
+                                                    selectedAlbum = album
+                                                    albumDropdownExpanded = false
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            OutlinedButton(
+                                enabled = selectedArtist != null,
+                                onClick = { showQuickAlbumDialog = true },
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
-                                    .menuAnchor(MenuAnchorType.PrimaryNotEditable)
-                                    .fillMaxWidth()
-                            )
-                            ExposedDropdownMenu(
-                                expanded = albumDropdownExpanded,
-                                onDismissRequest = { albumDropdownExpanded = false }
+                                    .height(54.dp)
+                                    .testTag("admin_quick_new_album_button")
                             ) {
-                                DropdownMenuItem(
-                                    text = { Text("Single (No Album)") },
-                                    onClick = {
-                                        selectedAlbum = null
-                                        albumDropdownExpanded = false
-                                    }
-                                )
-                                albums.forEach { album ->
-                                    DropdownMenuItem(
-                                        text = { Text("${album.title} • ${album.artistName}") },
-                                        onClick = {
-                                            selectedAlbum = album
-                                            albumDropdownExpanded = false
-                                        }
-                                    )
-                                }
+                                Icon(Icons.Filled.Add, contentDescription = "Create Custom Album", modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("New")
                             }
                         }
 
@@ -552,6 +845,119 @@ fun SongEditorSheet(
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier.weight(0.8f)
                             )
+                        }
+
+                        // Language Selection Chips + Custom Language Field
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                Icons.Filled.Language,
+                                contentDescription = null,
+                                tint = CyanAccent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Song Language",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            QUICK_LANGUAGES.forEach { presetLang ->
+                                FilterChip(
+                                    selected = language.equals(presetLang, ignoreCase = true),
+                                    onClick = {
+                                        language = if (language.equals(presetLang, ignoreCase = true)) "" else presetLang
+                                    },
+                                    label = { Text(presetLang) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = CyanAccent.copy(alpha = 0.2f),
+                                        selectedLabelColor = CyanAccent
+                                    )
+                                )
+                            }
+                        }
+                        OutlinedTextField(
+                            value = language,
+                            onValueChange = { language = it.take(40) },
+                            label = { Text("Language (Optional)") },
+                            placeholder = { Text("e.g. Kannada, Hindi, English, Tamil") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("admin_song_language_input")
+                        )
+
+                        // Featured Playlists Assignment + Inline Playlist Creation
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    Icons.Filled.QueueMusic,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Add to Playlists (${selectedPlaylistIds.size})",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            TextButton(
+                                onClick = { showQuickPlaylistDialog = true },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("admin_quick_new_playlist_button")
+                            ) {
+                                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("New Playlist")
+                            }
+                        }
+
+                        if (featuredPlaylists.isEmpty()) {
+                            Text(
+                                text = "No playlists yet. Tap \"New Playlist\" to create one and attach this track.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                featuredPlaylists.forEach { pl ->
+                                    val checked = selectedPlaylistIds.contains(pl.id)
+                                    FilterChip(
+                                        selected = checked,
+                                        onClick = {
+                                            if (checked) selectedPlaylistIds.remove(pl.id) else selectedPlaylistIds.add(pl.id)
+                                        },
+                                        label = { Text(pl.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),
+                                            selectedLabelColor = MaterialTheme.colorScheme.primary
+                                        )
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -668,6 +1074,13 @@ fun SongEditorSheet(
             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
 
             // Sticky Bottom Save / Publish Bar
+            val canPersistSong = !isSaving &&
+                !isUploading &&
+                !DriveLinkParser.isLocalDeviceUri(coverImageUrl) &&
+                selectedArtist != null &&
+                parsedResult is DriveLinkParser.ParseResult.Valid &&
+                title.isNotBlank()
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -677,7 +1090,7 @@ fun SongEditorSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 OutlinedButton(
-                    enabled = !isSaving && selectedArtist != null && parsedResult is DriveLinkParser.ParseResult.Valid && title.isNotBlank(),
+                    enabled = canPersistSong,
                     onClick = {
                         selectedArtist?.let { artist ->
                             adminViewModel.saveSong(
@@ -687,6 +1100,7 @@ fun SongEditorSheet(
                                 artist = artist,
                                 album = selectedAlbum,
                                 genre = genre,
+                                language = language,
                                 driveInput = driveInput,
                                 coverImageUrl = coverImageUrl,
                                 durationSeconds = durationSecondsText.toLongOrNull() ?: 180L,
@@ -694,6 +1108,8 @@ fun SongEditorSheet(
                                 isPublished = false,
                                 isFeatured = isFeatured,
                                 downloadAllowed = downloadAllowed,
+                                selectedPlaylistIds = selectedPlaylistIds.toSet(),
+                                allFeaturedPlaylists = featuredPlaylists,
                                 onSaved = onDismiss
                             )
                         }
@@ -707,7 +1123,7 @@ fun SongEditorSheet(
                 }
 
                 Button(
-                    enabled = !isSaving && selectedArtist != null && parsedResult is DriveLinkParser.ParseResult.Valid && title.isNotBlank(),
+                    enabled = canPersistSong,
                     onClick = {
                         selectedArtist?.let { artist ->
                             adminViewModel.saveSong(
@@ -717,6 +1133,7 @@ fun SongEditorSheet(
                                 artist = artist,
                                 album = selectedAlbum,
                                 genre = genre,
+                                language = language,
                                 driveInput = driveInput,
                                 coverImageUrl = coverImageUrl,
                                 durationSeconds = durationSecondsText.toLongOrNull() ?: 180L,
@@ -724,6 +1141,8 @@ fun SongEditorSheet(
                                 isPublished = true,
                                 isFeatured = isFeatured,
                                 downloadAllowed = downloadAllowed,
+                                selectedPlaylistIds = selectedPlaylistIds.toSet(),
+                                allFeaturedPlaylists = featuredPlaylists,
                                 onSaved = onDismiss
                             )
                         }
@@ -774,6 +1193,233 @@ fun SongEditorSheet(
             }
         )
     }
+
+    if (showQuickAlbumDialog && selectedArtist != null) {
+        val activeArtist = selectedArtist!!
+        QuickAlbumCreateDialog(
+            artist = activeArtist,
+            defaultGenre = genre,
+            suggestedCoverUrl = coverImageUrl.takeUnless { DriveLinkParser.isLocalDeviceUri(it) }.orEmpty(),
+            isSaving = isSaving,
+            coverUploadState = coverUploadState,
+            adminViewModel = adminViewModel,
+            onDismiss = { showQuickAlbumDialog = false },
+            onCreate = { albumTitle, releaseYear, albumGenre, albumCoverUrl ->
+                adminViewModel.saveAlbum(
+                    context = context,
+                    title = albumTitle,
+                    artist = activeArtist,
+                    coverImageUrl = albumCoverUrl,
+                    releaseDate = releaseYear,
+                    genre = albumGenre
+                ) { createdAlbum ->
+                    selectedAlbum = createdAlbum
+                    if (coverImageUrl.isBlank() && createdAlbum.coverImageUrl.isNotBlank()) {
+                        coverImageUrl = createdAlbum.coverImageUrl
+                    }
+                    if (genre == "Original" && createdAlbum.genre.isNotBlank()) {
+                        genre = createdAlbum.genre
+                    }
+                    showQuickAlbumDialog = false
+                }
+            }
+        )
+    }
+
+    if (showQuickPlaylistDialog) {
+        QuickPlaylistCreateDialog(
+            suggestedCoverUrl = coverImageUrl.takeUnless { DriveLinkParser.isLocalDeviceUri(it) }.orEmpty(),
+            isSaving = isSaving,
+            coverUploadState = coverUploadState,
+            adminViewModel = adminViewModel,
+            onDismiss = { showQuickPlaylistDialog = false },
+            onCreate = { playlistName, playlistDesc, playlistCover ->
+                adminViewModel.saveFeaturedPlaylist(
+                    context = context,
+                    name = playlistName,
+                    description = playlistDesc,
+                    coverImageUrl = playlistCover,
+                    songIds = existingSong?.id?.takeIf { it.isNotBlank() }?.let { listOf(it) }.orEmpty()
+                ) { created ->
+                    if (!selectedPlaylistIds.contains(created.id)) {
+                        selectedPlaylistIds.add(created.id)
+                    }
+                    showQuickPlaylistDialog = false
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun QuickPlaylistCreateDialog(
+    suggestedCoverUrl: String,
+    isSaving: Boolean,
+    coverUploadState: DriveUploadUiState,
+    adminViewModel: AdminViewModel,
+    onDismiss: () -> Unit,
+    onCreate: (name: String, description: String, coverUrl: String) -> Unit
+) {
+    val context = LocalContext.current
+    var name by remember { mutableStateOf("") }
+    var description by remember { mutableStateOf("") }
+    var coverUrl by remember { mutableStateOf(suggestedCoverUrl) }
+    val isCoverUploading = coverUploadState is DriveUploadUiState.InProgress
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Create Featured Playlist") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Playlist Name *") },
+                    placeholder = { Text("e.g. Kannada Chill Hits") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("quick_playlist_name_input")
+                )
+                OutlinedTextField(
+                    value = description,
+                    onValueChange = { description = it },
+                    label = { Text("Description (Optional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                DriveCoverArtPickerRow(
+                    currentUrl = coverUrl,
+                    buttonLabelEmpty = "Choose & Crop Cover",
+                    buttonLabelFilled = "Replace Cover",
+                    urlFieldLabel = "Or Playlist Cover URL",
+                    uploadState = coverUploadState,
+                    onUrlChange = { coverUrl = it },
+                    onCompressedImageReady = { compressed ->
+                        adminViewModel.uploadPreCompressedCoverToDrive(
+                            context = context,
+                            compressed = compressed,
+                            labelPrefix = name.ifBlank { "playlist_cover" }
+                        ) { uploaded ->
+                            coverUrl = uploaded.publicImageUrl
+                        }
+                    }
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = !isSaving &&
+                    !isCoverUploading &&
+                    !DriveLinkParser.isLocalDeviceUri(coverUrl) &&
+                    name.isNotBlank(),
+                onClick = { onCreate(name, description, coverUrl) },
+                modifier = Modifier.testTag("quick_playlist_confirm_button")
+            ) {
+                Text("Create & Select")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+@Composable
+private fun QuickAlbumCreateDialog(
+    artist: Artist,
+    defaultGenre: String,
+    suggestedCoverUrl: String,
+    isSaving: Boolean,
+    coverUploadState: DriveUploadUiState,
+    adminViewModel: AdminViewModel,
+    onDismiss: () -> Unit,
+    onCreate: (title: String, releaseYear: String, genre: String, coverUrl: String) -> Unit
+) {
+    val context = LocalContext.current
+    var albumTitle by remember { mutableStateOf("") }
+    var releaseYear by remember { mutableStateOf("2026") }
+    var albumGenre by remember { mutableStateOf(defaultGenre.ifBlank { artist.genre }.ifBlank { "Original" }) }
+    var albumCoverUrl by remember { mutableStateOf(suggestedCoverUrl) }
+    val isCoverUploading = coverUploadState is DriveUploadUiState.InProgress
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Create Custom Album") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Artist: ${artist.name}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                OutlinedTextField(
+                    value = albumTitle,
+                    onValueChange = { albumTitle = it },
+                    label = { Text("Album Title *") },
+                    placeholder = { Text("e.g. Midnight Echoes EP") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("quick_album_title_input")
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = releaseYear,
+                        onValueChange = { releaseYear = it },
+                        label = { Text("Year") },
+                        singleLine = true,
+                        modifier = Modifier.weight(0.8f)
+                    )
+                    OutlinedTextField(
+                        value = albumGenre,
+                        onValueChange = { albumGenre = it },
+                        label = { Text("Genre") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1.2f)
+                    )
+                }
+                DriveCoverArtPickerRow(
+                    currentUrl = albumCoverUrl,
+                    buttonLabelEmpty = "Choose & Crop Cover",
+                    buttonLabelFilled = "Crop & Replace Cover",
+                    urlFieldLabel = "Or Album Cover URL",
+                    uploadState = coverUploadState,
+                    onUrlChange = { albumCoverUrl = it },
+                    onCompressedImageReady = { compressed ->
+                        adminViewModel.uploadPreCompressedCoverToDrive(
+                            context = context,
+                            compressed = compressed,
+                            labelPrefix = albumTitle.ifBlank { "album_cover" }
+                        ) { uploaded ->
+                            albumCoverUrl = uploaded.publicImageUrl
+                        }
+                    }
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = !isSaving &&
+                    !isCoverUploading &&
+                    !DriveLinkParser.isLocalDeviceUri(albumCoverUrl) &&
+                    albumTitle.isNotBlank(),
+                onClick = { onCreate(albumTitle, releaseYear, albumGenre, albumCoverUrl) },
+                modifier = Modifier.testTag("quick_album_confirm_button")
+            ) {
+                Text("Create & Select")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
 }
 
 @Composable
@@ -824,19 +1470,19 @@ private fun QuickArtistCreateDialog(
 fun ArtistEditorSheet(
     existingArtist: Artist?,
     isSaving: Boolean,
+    coverUploadState: DriveUploadUiState,
+    adminViewModel: AdminViewModel,
     onDismiss: () -> Unit,
-    onPickPhoto: (Uri) -> String?,
     onSave: (String, String, String, String) -> Unit
 ) {
+    val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var name by remember(existingArtist) { mutableStateOf(existingArtist?.name.orEmpty()) }
     var bio by remember(existingArtist) { mutableStateOf(existingArtist?.biography.orEmpty()) }
     var photoUrl by remember(existingArtist) { mutableStateOf(existingArtist?.photoUrl.orEmpty()) }
     var genre by remember(existingArtist) { mutableStateOf(existingArtist?.genre.orEmpty().ifBlank { "Ambient Electronic" }) }
 
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) onPickPhoto(uri)?.let { photoUrl = it }
-    }
+    val isPhotoUploading = coverUploadState is DriveUploadUiState.InProgress
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -859,35 +1505,24 @@ fun ArtistEditorSheet(
                 fontWeight = FontWeight.Bold
             )
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                ResonanceArtwork(
-                    imageUrl = photoUrl,
-                    contentDescription = "Artist preview",
-                    modifier = Modifier.size(72.dp)
-                )
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedButton(
-                        onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize()
-                    ) {
-                        Icon(Icons.Filled.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(if (photoUrl.isBlank()) "Pick Artist Photo" else "Change Photo")
+            DriveCoverArtPickerRow(
+                currentUrl = photoUrl,
+                buttonLabelEmpty = "Choose & Crop Photo",
+                buttonLabelFilled = "Crop & Replace Photo",
+                urlFieldLabel = "Or Public Photo / Drive URL",
+                isCircularCrop = true,
+                uploadState = coverUploadState,
+                onUrlChange = { photoUrl = it },
+                onCompressedImageReady = { compressed ->
+                    adminViewModel.uploadPreCompressedCoverToDrive(
+                        context = context,
+                        compressed = compressed,
+                        labelPrefix = name.ifBlank { "artist_photo" }
+                    ) { uploaded ->
+                        photoUrl = uploaded.publicImageUrl
                     }
-                    OutlinedTextField(
-                        value = photoUrl,
-                        onValueChange = { photoUrl = it },
-                        label = { Text("Or Photo HTTPS URL") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
                 }
-            }
+            )
 
             OutlinedTextField(
                 value = name,
@@ -927,7 +1562,7 @@ fun ArtistEditorSheet(
                     Text("Cancel")
                 }
                 Button(
-                    enabled = !isSaving && name.isNotBlank(),
+                    enabled = !isSaving && !isPhotoUploading && !DriveLinkParser.isLocalDeviceUri(photoUrl) && name.isNotBlank(),
                     onClick = { onSave(name, bio, photoUrl, genre) },
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.weight(1.4f).height(50.dp)
@@ -945,11 +1580,12 @@ fun AlbumEditorSheet(
     existingAlbum: Album?,
     artists: List<Artist>,
     isSaving: Boolean,
+    coverUploadState: DriveUploadUiState,
     adminViewModel: AdminViewModel,
     onDismiss: () -> Unit,
-    onPickCover: (Uri) -> String?,
     onSave: (String, Artist, String, String, String) -> Unit
 ) {
+    val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var title by remember(existingAlbum) { mutableStateOf(existingAlbum?.title.orEmpty()) }
     var selectedArtist by remember(existingAlbum, artists) {
@@ -961,9 +1597,7 @@ fun AlbumEditorSheet(
     var releaseDate by remember(existingAlbum) { mutableStateOf(existingAlbum?.releaseDate.orEmpty().ifBlank { "2026" }) }
     var genre by remember(existingAlbum) { mutableStateOf(existingAlbum?.genre.orEmpty().ifBlank { "Original" }) }
 
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) onPickCover(uri)?.let { coverUrl = it }
-    }
+    val isCoverUploading = coverUploadState is DriveUploadUiState.InProgress
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -986,35 +1620,23 @@ fun AlbumEditorSheet(
                 fontWeight = FontWeight.Bold
             )
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                ResonanceArtwork(
-                    imageUrl = coverUrl,
-                    contentDescription = "Album cover",
-                    modifier = Modifier.size(72.dp)
-                )
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedButton(
-                        onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize()
-                    ) {
-                        Icon(Icons.Filled.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(if (coverUrl.isBlank()) "Pick Cover Art" else "Replace Cover")
+            DriveCoverArtPickerRow(
+                currentUrl = coverUrl,
+                buttonLabelEmpty = "Choose & Crop Cover",
+                buttonLabelFilled = "Crop & Replace Cover",
+                urlFieldLabel = "Or Public Cover / Drive URL",
+                uploadState = coverUploadState,
+                onUrlChange = { coverUrl = it },
+                onCompressedImageReady = { compressed ->
+                    adminViewModel.uploadPreCompressedCoverToDrive(
+                        context = context,
+                        compressed = compressed,
+                        labelPrefix = title.ifBlank { "album_cover" }
+                    ) { uploaded ->
+                        coverUrl = uploaded.publicImageUrl
                     }
-                    OutlinedTextField(
-                        value = coverUrl,
-                        onValueChange = { coverUrl = it },
-                        label = { Text("Or Cover HTTPS URL") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
                 }
-            }
+            )
 
             OutlinedTextField(
                 value = title,
@@ -1093,7 +1715,7 @@ fun AlbumEditorSheet(
                     Text("Cancel")
                 }
                 Button(
-                    enabled = !isSaving && selectedArtist != null && title.isNotBlank(),
+                    enabled = !isSaving && !isCoverUploading && !DriveLinkParser.isLocalDeviceUri(coverUrl) && selectedArtist != null && title.isNotBlank(),
                     onClick = { selectedArtist?.let { onSave(title, it, coverUrl, releaseDate, genre) } },
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.weight(1.4f).height(50.dp)
@@ -1124,10 +1746,12 @@ fun FeaturedPlaylistEditorSheet(
     existingPlaylist: FeaturedPlaylist?,
     songs: List<Song>,
     isSaving: Boolean,
+    coverUploadState: DriveUploadUiState,
+    adminViewModel: AdminViewModel,
     onDismiss: () -> Unit,
-    onPickCover: (Uri) -> String?,
     onSave: (String, String, String, List<String>) -> Unit
 ) {
+    val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var name by remember(existingPlaylist) { mutableStateOf(existingPlaylist?.name.orEmpty()) }
     var description by remember(existingPlaylist) { mutableStateOf(existingPlaylist?.description.orEmpty()) }
@@ -1139,9 +1763,7 @@ fun FeaturedPlaylistEditorSheet(
         }
     }
 
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) onPickCover(uri)?.let { coverUrl = it }
-    }
+    val isCoverUploading = coverUploadState is DriveUploadUiState.InProgress
 
     val filteredSongs = remember(songs, trackSearch) {
         if (trackSearch.isBlank()) songs
@@ -1172,35 +1794,23 @@ fun FeaturedPlaylistEditorSheet(
                 fontWeight = FontWeight.Bold
             )
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                ResonanceArtwork(
-                    imageUrl = coverUrl,
-                    contentDescription = "Playlist cover",
-                    modifier = Modifier.size(64.dp)
-                )
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedButton(
-                        onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize()
-                    ) {
-                        Icon(Icons.Filled.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(if (coverUrl.isBlank()) "Pick Cover Image" else "Change Cover")
+            DriveCoverArtPickerRow(
+                currentUrl = coverUrl,
+                buttonLabelEmpty = "Choose & Crop Cover",
+                buttonLabelFilled = "Crop & Replace Cover",
+                urlFieldLabel = "Or Public Cover / Drive URL",
+                uploadState = coverUploadState,
+                onUrlChange = { coverUrl = it },
+                onCompressedImageReady = { compressed ->
+                    adminViewModel.uploadPreCompressedCoverToDrive(
+                        context = context,
+                        compressed = compressed,
+                        labelPrefix = name.ifBlank { "playlist_cover" }
+                    ) { uploaded ->
+                        coverUrl = uploaded.publicImageUrl
                     }
-                    OutlinedTextField(
-                        value = coverUrl,
-                        onValueChange = { coverUrl = it },
-                        label = { Text("Or Cover HTTPS URL") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
                 }
-            }
+            )
 
             OutlinedTextField(
                 value = name,
@@ -1287,7 +1897,7 @@ fun FeaturedPlaylistEditorSheet(
                     Text("Cancel")
                 }
                 Button(
-                    enabled = !isSaving && name.isNotBlank(),
+                    enabled = !isSaving && !isCoverUploading && !DriveLinkParser.isLocalDeviceUri(coverUrl) && name.isNotBlank(),
                     onClick = { onSave(name, description, coverUrl, selectedSongIds.toList()) },
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.weight(1.4f).height(50.dp)

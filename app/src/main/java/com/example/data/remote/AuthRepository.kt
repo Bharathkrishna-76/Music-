@@ -84,7 +84,7 @@ class AuthRepository(
         }
         val hasAdminClaim = tokenResult?.claims?.get("admin") == true
         val isEmailVerified = user.isEmailVerified || tokenResult?.claims?.get("email_verified") == true
-        val isBootstrapAdmin = email.equals(BOOTSTRAP_ADMIN_EMAIL, ignoreCase = true) && isEmailVerified
+        val isBootstrapAdmin = isBootstrapAdminEmail(email) && isEmailVerified
         return hasAdminClaim || isBootstrapAdmin
     }
 
@@ -228,5 +228,14 @@ class AuthRepository(
     companion object {
         private const val TAG = "AuthRepository"
         const val BOOTSTRAP_ADMIN_EMAIL = "echo.cloud76@gmail.com"
+        val BOOTSTRAP_ADMIN_EMAILS = setOf(
+            BOOTSTRAP_ADMIN_EMAIL,
+            "ksp1983dkpm@gmail.com"
+        )
+
+        fun isBootstrapAdminEmail(email: String?): Boolean {
+            val clean = email?.trim()?.takeIf { it.isNotEmpty() } ?: return false
+            return BOOTSTRAP_ADMIN_EMAILS.any { it.equals(clean, ignoreCase = true) }
+        }
     }
 }

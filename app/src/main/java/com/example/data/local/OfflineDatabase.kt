@@ -33,6 +33,7 @@ data class DownloadedSongEntity(
     val artistName: String,
     val albumTitle: String?,
     val genre: String,
+    val language: String = "",
     val coverImageUrl: String,
     val localFilePath: String,
     val durationMs: Long,
@@ -53,6 +54,7 @@ data class CachedSongEntity(
     val albumId: String?,
     val albumTitle: String?,
     val genre: String,
+    val language: String = "",
     val coverImageUrl: String,
     val durationMs: Long,
     val lyrics: String,
@@ -137,7 +139,7 @@ interface LocalPlaylistDao {
         LocalFavouriteEntity::class,
         LocalPlaylistEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class OfflineDatabase : RoomDatabase() {

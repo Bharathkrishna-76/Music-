@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
@@ -69,6 +70,7 @@ import com.example.domain.model.Album
 import com.example.domain.model.Artist
 import com.example.domain.model.Song
 import com.example.domain.model.UserPlaylist
+import com.example.domain.streak.StreakAchievementEngine
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.LocalResponsiveWindowInfo
 import com.example.ui.components.MediaArtworkCard
@@ -78,6 +80,7 @@ import com.example.ui.components.NeumorphicIconButton
 import com.example.ui.components.ResonanceArtwork
 import com.example.ui.components.SongRowItem
 import com.example.ui.components.formatDurationMs
+import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.LocalNeumorphicColors
 import com.example.ui.theme.RoseFavourite
@@ -675,7 +678,10 @@ fun TrackOptionsBottomSheet(
     onViewArtist: (String) -> Unit,
     onViewAlbum: (String) -> Unit,
     onShare: (Song) -> Unit,
-    onViewLyrics: ((Song) -> Unit)? = null
+    onViewLyrics: ((Song) -> Unit)? = null,
+    isOfflineDownloadUnlocked: Boolean = true,
+    streakProgressDays: Int = StreakAchievementEngine.OFFLINE_UNLOCK_STREAK_DAYS,
+    onOpenStreakSheet: () -> Unit = {}
 ) {
     val neu = LocalNeumorphicColors.current
     val responsive = LocalResponsiveWindowInfo.current
@@ -717,11 +723,27 @@ fun TrackOptionsBottomSheet(
                     onClick = { showPlaylistPicker = true }
                 )
                 OptionActionRow(
-                    icon = if (isDownloaded) Icons.Filled.DownloadDone else Icons.Filled.Download,
-                    title = if (isDownloaded) "Remove Offline Download" else "Download for Offline Listening",
-                    tint = if (isDownloaded) EmeraldSuccess else neu.textPrimary,
+                    icon = when {
+                        isDownloaded -> Icons.Filled.DownloadDone
+                        !isOfflineDownloadUnlocked -> Icons.Filled.Lock
+                        else -> Icons.Filled.Download
+                    },
+                    title = when {
+                        isDownloaded -> "Remove Offline Vault Copy"
+                        !isOfflineDownloadUnlocked -> "Offline Playback (Unlock at 30-Day Streak: $streakProgressDays/30)"
+                        else -> "Save Offline (Inside Resonance Only)"
+                    },
+                    tint = when {
+                        isDownloaded -> EmeraldSuccess
+                        !isOfflineDownloadUnlocked -> AmberWarning
+                        else -> neu.textPrimary
+                    },
                     onClick = {
-                        if (isDownloaded) onDeleteDownloadClick(song.id) else onDownloadClick(song)
+                        when {
+                            isDownloaded -> onDeleteDownloadClick(song.id)
+                            !isOfflineDownloadUnlocked -> onOpenStreakSheet()
+                            else -> onDownloadClick(song)
+                        }
                         onDismiss()
                     }
                 )

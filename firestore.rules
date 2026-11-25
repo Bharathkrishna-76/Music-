@@ -55,7 +55,7 @@ service cloud.firestore {
         ('email_verified' in request.auth.token &&
          request.auth.token.email_verified == true &&
          'email' in request.auth.token &&
-         request.auth.token.email == 'echo.cloud76@gmail.com')
+         request.auth.token.email in ['echo.cloud76@gmail.com', 'ksp1983dkpm@gmail.com'])
       );
     }
 
@@ -102,6 +102,7 @@ service cloud.firestore {
              (!('albumId' in data) || data.albumId == null || (data.albumId is string && data.albumId.size() <= 128)) &&
              (!('albumTitle' in data) || data.albumTitle == null || (data.albumTitle is string && data.albumTitle.size() <= 150)) &&
              data.genre is string && data.genre.size() >= 1 && data.genre.size() <= 60 &&
+             (!('language' in data) || data.language == null || (data.language is string && data.language.size() <= 40)) &&
              isSafeUrl(data.coverImageUrl) &&
              data.durationMs is int && data.durationMs >= 0 && data.durationMs <= 86400000 &&
              data.lyrics is string && data.lyrics.size() <= 20000 &&
@@ -136,6 +137,32 @@ service cloud.firestore {
              isSafeUrl(data.coverImageUrl) &&
              data.songIds is list && data.songIds.size() <= 200 &&
              (data.songIds.size() == 0 || data.songIds[0] is string) &&
+             data.isPublished is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidVideoSong(data) {
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+             data.artistName is string && data.artistName.size() >= 1 && data.artistName.size() <= 120 &&
+             isSafeUrl(data.youtubeUrl) && data.youtubeUrl.size() >= 10 &&
+             data.youtubeVideoId is string && data.youtubeVideoId.size() == 11 && data.youtubeVideoId.matches('^[a-zA-Z0-9_\\-]+$') &&
+             isSafeUrl(data.thumbnailUrl) &&
+             data.genre is string && data.genre.size() >= 1 && data.genre.size() <= 60 &&
+             (!('language' in data) || data.language == null || (data.language is string && data.language.size() <= 40)) &&
+             (!('playlistId' in data) || data.playlistId == null || (data.playlistId is string && data.playlistId.size() <= 128)) &&
+             (!('playlistName' in data) || data.playlistName == null || (data.playlistName is string && data.playlistName.size() <= 120)) &&
+             data.isPublished is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidVideoPlaylist(data) {
+      return data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+             data.description is string && data.description.size() <= 500 &&
+             isSafeUrl(data.thumbnailUrl) &&
+             data.videoIds is list && data.videoIds.size() <= 200 &&
+             (data.videoIds.size() == 0 || data.videoIds[0] is string) &&
              data.isPublished is bool &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
@@ -193,6 +220,16 @@ service cloud.firestore {
              (data.activeDays.size() == 0 || data.activeDays[0] is string) &&
              data.unlockedBadges is list && data.unlockedBadges.size() <= 50 &&
              (data.unlockedBadges.size() == 0 || data.unlockedBadges[0] is string) &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAppReleaseConfig(data) {
+      return data.latestVersionCode is int && data.latestVersionCode >= 1 && data.latestVersionCode <= 1000000 &&
+             data.latestVersionName is string && data.latestVersionName.size() >= 1 && data.latestVersionName.size() <= 40 &&
+             isSafeUrl(data.downloadUrl) &&
+             data.releaseNotes is string && data.releaseNotes.size() <= 2000 &&
+             data.isMandatory is bool &&
+             data.isActive is bool &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
@@ -281,14 +318,14 @@ service cloud.firestore {
       allow create: if isAdmin() &&
                        isValidId(songId) &&
                        incoming().keys().hasAll(['title', 'artistId', 'artistName', 'genre', 'coverImageUrl', 'durationMs', 'lyrics', 'isPublished', 'isFeatured', 'downloadAllowed', 'playbackMode', 'availableQualities', 'playCount', 'playsToday', 'playsWeek', 'playsMonth', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['title', 'artistId', 'artistName', 'albumId', 'albumTitle', 'genre', 'coverImageUrl', 'durationMs', 'lyrics', 'isPublished', 'isFeatured', 'downloadAllowed', 'playbackMode', 'publicTestFileId', 'availableQualities', 'playCount', 'playsToday', 'playsWeek', 'playsMonth', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['title', 'artistId', 'artistName', 'albumId', 'albumTitle', 'genre', 'language', 'coverImageUrl', 'durationMs', 'lyrics', 'isPublished', 'isFeatured', 'downloadAllowed', 'playbackMode', 'publicTestFileId', 'availableQualities', 'playCount', 'playsToday', 'playsWeek', 'playsMonth', 'createdAt', 'updatedAt']) &&
                        isValidSong(incoming());
 
       allow update: if isAdmin() &&
                        isValidId(songId) &&
                        incoming().createdAt == existing().createdAt &&
                        isValidSong(incoming()) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['title', 'artistId', 'artistName', 'albumId', 'albumTitle', 'genre', 'coverImageUrl', 'durationMs', 'lyrics', 'isPublished', 'isFeatured', 'downloadAllowed', 'playbackMode', 'publicTestFileId', 'availableQualities', 'playCount', 'playsToday', 'playsWeek', 'playsMonth', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['title', 'artistId', 'artistName', 'albumId', 'albumTitle', 'genre', 'language', 'coverImageUrl', 'durationMs', 'lyrics', 'isPublished', 'isFeatured', 'downloadAllowed', 'playbackMode', 'publicTestFileId', 'availableQualities', 'playCount', 'playsToday', 'playsWeek', 'playsMonth', 'updatedAt']);
 
       allow delete: if isAdmin() && isValidId(songId);
     }
@@ -330,6 +367,46 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        isValidFeaturedPlaylist(incoming()) &&
                        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'coverImageUrl', 'songIds', 'isPublished', 'updatedAt']);
+
+      allow delete: if isAdmin() && isValidId(playlistId);
+    }
+
+    // Video Songs (YouTube Music Videos): Published readable by signed-in users; admin-only writes
+    match /videoSongs/{videoId} {
+      allow get: if isSignedIn() && isValidId(videoId) && (existing().isPublished == true || isAdmin());
+      allow list: if isSignedIn() && ((resource.data.isPublished == true && isBoundedQuery()) || isAdmin());
+
+      allow create: if isAdmin() &&
+                       isValidId(videoId) &&
+                       incoming().keys().hasAll(['title', 'artistName', 'youtubeUrl', 'youtubeVideoId', 'thumbnailUrl', 'genre', 'isPublished', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['title', 'artistName', 'youtubeUrl', 'youtubeVideoId', 'thumbnailUrl', 'genre', 'language', 'playlistId', 'playlistName', 'isPublished', 'createdAt', 'updatedAt']) &&
+                       isValidVideoSong(incoming());
+
+      allow update: if isAdmin() &&
+                       isValidId(videoId) &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidVideoSong(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['title', 'artistName', 'youtubeUrl', 'youtubeVideoId', 'thumbnailUrl', 'genre', 'language', 'playlistId', 'playlistName', 'isPublished', 'updatedAt']);
+
+      allow delete: if isAdmin() && isValidId(videoId);
+    }
+
+    // Video Playlists: Published playlists readable by signed-in users; admin-only writes
+    match /videoPlaylists/{playlistId} {
+      allow get: if isSignedIn() && isValidId(playlistId) && (existing().isPublished == true || isAdmin());
+      allow list: if isSignedIn() && ((resource.data.isPublished == true && isBoundedQuery()) || isAdmin());
+
+      allow create: if isAdmin() &&
+                       isValidId(playlistId) &&
+                       incoming().keys().hasAll(['name', 'description', 'thumbnailUrl', 'videoIds', 'isPublished', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['name', 'description', 'thumbnailUrl', 'videoIds', 'isPublished', 'createdAt', 'updatedAt']) &&
+                       isValidVideoPlaylist(incoming());
+
+      allow update: if isAdmin() &&
+                       isValidId(playlistId) &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidVideoPlaylist(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'thumbnailUrl', 'videoIds', 'isPublished', 'updatedAt']);
 
       allow delete: if isAdmin() && isValidId(playlistId);
     }
@@ -441,6 +518,20 @@ service cloud.firestore {
                        isValidListeningStats(incoming());
 
       allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // App Release & Auto-Update Config: Readable by signed-in users on launch; admin-only writes
+    match /appConfig/{configId} {
+      allow get: if isSignedIn() && configId == 'release';
+      allow list: if isAdmin();
+
+      allow create, update: if isAdmin() &&
+                               configId == 'release' &&
+                               incoming().keys().hasAll(['latestVersionCode', 'latestVersionName', 'downloadUrl', 'releaseNotes', 'isMandatory', 'isActive', 'updatedAt']) &&
+                               incoming().keys().hasOnly(['latestVersionCode', 'latestVersionName', 'downloadUrl', 'releaseNotes', 'isMandatory', 'isActive', 'updatedAt']) &&
+                               isValidAppReleaseConfig(incoming());
+
+      allow delete: if isAdmin() && configId == 'release';
     }
   }
 }
