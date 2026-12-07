@@ -236,8 +236,13 @@ fun AppUpdateDialog(
                                 tint = VioletPrimary,
                                 modifier = Modifier.size(16.dp)
                             )
+                            val versionPillText = if (update.installedVersionName.equals(config.latestVersionName, ignoreCase = true)) {
+                                "v${update.installedVersionName} (Build ${update.installedVersionCode})  →  Build ${config.latestVersionCode}"
+                            } else {
+                                "v${update.installedVersionName}  →  v${config.latestVersionName} (Build ${config.latestVersionCode})"
+                            }
                             Text(
-                                text = "v${update.installedVersionName}  →  v${config.latestVersionName}",
+                                text = versionPillText,
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = VioletPrimary

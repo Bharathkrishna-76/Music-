@@ -38,14 +38,15 @@ object AppUpdateChecker {
         if (normalizeUpdateUrl(config.downloadUrl) == null) return AppUpdateDecision.UpToDate
 
         // Once updated to latest (or newer), never ask for update again — also honor verified
-        // post-download APK reinstalls and semantic versionName parity (e.g. 1.6.2 >= 1.6.2) so
-        // users can never get stuck in an update loop even if an admin mistyped versionCode.
+        // post-download APK reinstalls. If installedVersionCode < latestVersionCode and the
+        // versionName is equal (e.g. two workflow runs under v1.6.4 with Build 18 -> Build 19),
+        // treat it as a valid newer build; only block when installed versionName is strictly greater.
         val effectiveInstalledCode = maxOf(installedVersionCode, completedVersionCode)
         if (effectiveInstalledCode >= config.latestVersionCode) {
             return AppUpdateDecision.UpToDate
         }
         val semVerDiff = compareVersionNames(installedVersionName, config.latestVersionName)
-        if (semVerDiff != null && semVerDiff >= 0) {
+        if (semVerDiff != null && semVerDiff > 0) {
             return AppUpdateDecision.UpToDate
         }
 

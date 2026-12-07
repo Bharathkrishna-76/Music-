@@ -142,6 +142,14 @@ fun AdminAppUpdatesTabContent(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = neu.textSecondary
                             )
+                            val linkedRepo = BuildConfig.GITHUB_RELEASES_REPO.trim()
+                            if (linkedRepo.isNotBlank()) {
+                                Text(
+                                    text = "Release source: $linkedRepo",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = neu.textSecondary
+                                )
+                            }
                         }
                     }
 

@@ -45,6 +45,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -207,11 +208,15 @@ class CatalogViewModel(
     )
 
     private val _forcedAppReleaseConfig = MutableStateFlow<AppReleaseConfig?>(null)
+    private val _lastReleaseCheckResult = MutableStateFlow<com.example.domain.update.GitHubReleaseCheckResult?>(null)
+    val lastReleaseCheckResult: StateFlow<com.example.domain.update.GitHubReleaseCheckResult?> =
+        _lastReleaseCheckResult.asStateFlow()
 
     val appReleaseConfig: StateFlow<AppReleaseConfig?> = combine(
         catalogRepository.observeAppReleaseConfig()
+            .onStart { emit(null) }
             .retryWhen { _, attempt ->
-                if (attempt < 5) {
+                if (attempt < 3) {
                     delay(2_500L)
                     true
                 } else {
@@ -222,10 +227,10 @@ class CatalogViewModel(
         _forcedAppReleaseConfig
     ) { liveConfig, forcedConfig ->
         when {
+            forcedConfig != null && forcedConfig.id == "github_release" -> forcedConfig
             forcedConfig != null && liveConfig == null -> forcedConfig
             forcedConfig == null -> liveConfig
             liveConfig == null -> null
-            // Prefer whichever active config has the higher version, or honor an explicit live pause
             !liveConfig.isActive -> liveConfig
             forcedConfig.latestVersionCode > liveConfig.latestVersionCode -> forcedConfig
             else -> liveConfig
@@ -241,23 +246,29 @@ class CatalogViewModel(
     }
 
     /**
-     * Fetches the latest app release configuration directly from Firestore server and checks
-     * GitHub Releases when an active GitHub APK URL is configured.
+     * Fetches the latest app release directly from GitHub Releases (when linked by workflow)
+     * with Firestore server fallback, returning full diagnostic status for UI feedback.
      */
-    fun refreshAppReleaseConfig(onComplete: ((AppReleaseConfig?) -> Unit)? = null) {
+    fun refreshAppReleaseConfig(
+        onComplete: ((com.example.domain.update.GitHubReleaseCheckResult) -> Unit)? = null
+    ) {
         viewModelScope.launch {
             val serverConfig = catalogRepository.fetchLatestAppReleaseConfig()
                 ?: appReleaseConfig.value
-            val resolved = GitHubReleaseResolver.resolveNewerReleaseIfAvailable(
+            val checkResult = GitHubReleaseResolver.checkLatestRelease(
                 baseConfig = serverConfig,
                 installedVersionCode = BuildConfig.VERSION_CODE,
                 installedVersionName = BuildConfig.VERSION_NAME,
                 defaultReleasesRepo = BuildConfig.GITHUB_RELEASES_REPO
             )
-            if (resolved != null) {
-                _forcedAppReleaseConfig.value = resolved
+            _lastReleaseCheckResult.value = checkResult
+            if (checkResult.config != null) {
+                _forcedAppReleaseConfig.value = checkResult.config
             }
-            onComplete?.invoke(resolved ?: appReleaseConfig.value)
+            onComplete?.invoke(
+                if (checkResult.config != null) checkResult
+                else checkResult.copy(config = appReleaseConfig.value)
+            )
         }
     }
 

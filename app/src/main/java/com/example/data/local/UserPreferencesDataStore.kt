@@ -176,6 +176,15 @@ class UserPreferencesDataStore(private val context: Context) {
         }
     }
 
+    suspend fun clearStaleUpdateTracking(currentInstalledCode: Int) {
+        context.dataStore.edit {
+            it[Keys.DISMISSED_UPDATE_VERSION_CODE] = 0
+            it[Keys.COMPLETED_UPDATE_VERSION_CODE] = currentInstalledCode.coerceAtLeast(0)
+            it[Keys.PENDING_UPDATE_VERSION_CODE] = 0
+            it[Keys.PENDING_UPDATE_BASELINE_INSTALL_TIME] = 0L
+        }
+    }
+
     suspend fun setTermsAccepted(accepted: Boolean) {
         context.dataStore.edit {
             it[Keys.TERMS_ACCEPTED] = accepted

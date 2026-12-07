@@ -420,13 +420,22 @@ class DomainParsersUnitTest {
         assertNull(AppUpdateChecker.normalizeUpdateUrl("ftp://invalid.example.com/app.apk"))
         assertNull(AppUpdateChecker.normalizeUpdateUrl("http://insecure.example.com/app.apk"))
 
-        // Semantic versionName parity prevents repeat prompts even if remote versionCode was bumped ahead
+        // Same versionName with strictly higher build code (e.g. re-run workflow under v1.6.4)
+        // MUST prompt for update; strictly higher installed versionName stays UpToDate
+        assertTrue(
+            AppUpdateChecker.evaluate(
+                config = releaseV3.copy(latestVersionCode = 19, latestVersionName = "1.6.4"),
+                installedVersionCode = 18,
+                installedVersionName = "1.6.4",
+                ignoreDismissed = true
+            ) is AppUpdateDecision.UpdateAvailable
+        )
         assertEquals(
             AppUpdateDecision.UpToDate,
             AppUpdateChecker.evaluate(
-                config = releaseV3.copy(latestVersionCode = 99, latestVersionName = "1.6.2", isMandatory = true),
-                installedVersionCode = 9,
-                installedVersionName = "1.6.2",
+                config = releaseV3.copy(latestVersionCode = 19, latestVersionName = "1.6.4"),
+                installedVersionCode = 19,
+                installedVersionName = "1.6.4",
                 ignoreDismissed = true
             )
         )
@@ -546,17 +555,21 @@ class DomainParsersUnitTest {
                 is AppUpdateDecision.UpdateAvailable
         )
 
-        // Standalone zero-paste mode (no Firestore release doc yet) extracts repo slug + Build code
+        // Standalone zero-paste mode (no Firestore release doc yet) extracts repo slug, root URL & Build code
         assertEquals(
             "Bharathkrishna-76" to "resonance-releases",
             GitHubReleaseResolver.extractOwnerRepo("Bharathkrishna-76/resonance-releases")
+        )
+        assertEquals(
+            "Bharathkrishna-76" to "resonance-releases",
+            GitHubReleaseResolver.extractOwnerRepo("https://github.com/Bharathkrishna-76/resonance-releases/")
         )
         val standaloneJson = """
             {
               "tag_name": "v1.6.5",
               "name": "Resonance v1.6.5 (Build 15)",
               "draft": false,
-              "body": "Automatic workflow release!",
+              "body": null,
               "assets": [
                 {
                   "name": "resonance-release.apk",
@@ -569,7 +582,8 @@ class DomainParsersUnitTest {
             baseConfig = null,
             jsonBody = standaloneJson,
             installedVersionCode = 11,
-            installedVersionName = "1.6.4"
+            installedVersionName = "1.6.4",
+            preferGitHubOverBase = true
         )!!
         assertEquals(15, standalone.latestVersionCode)
         assertEquals("1.6.5", standalone.latestVersionName)
@@ -582,11 +596,52 @@ class DomainParsersUnitTest {
             AppUpdateChecker.evaluate(standalone, installedVersionCode = 15, installedVersionName = "1.6.5")
         )
 
-        // When admin pauses updates (isActive = false), GitHub latest must NOT re-enable prompts
+        // When workflow repo is baked in (preferGitHubOverBase = true), a stale paused Firestore doc
+        // must NOT block live GitHub workflow updates
         val paused = activeBase.copy(isActive = false)
         assertEquals(
             paused,
-            GitHubReleaseResolver.mergeGitHubReleaseJson(paused, latestJson, installedVersionCode = 9)
+            GitHubReleaseResolver.mergeGitHubReleaseJson(paused, latestJson, installedVersionCode = 9, preferGitHubOverBase = false)
+        )
+        val workflowOverride = GitHubReleaseResolver.mergeGitHubReleaseJson(
+            baseConfig = paused,
+            jsonBody = standaloneJson,
+            installedVersionCode = 11,
+            installedVersionName = "1.6.4",
+            preferGitHubOverBase = true
+        )!!
+        assertTrue(workflowOverride.isActive)
+        assertEquals(15, workflowOverride.latestVersionCode)
+
+        // /releases list fallback skips drafts/no-APK releases and picks the newest APK release
+        val listJson = """
+            [
+              { "tag_name": "v1.6.6", "name": "Draft", "draft": true, "assets": [] },
+              {
+                "tag_name": "v1.6.4",
+                "name": "Resonance v1.6.4 (Build 22)",
+                "draft": false,
+                "body": "• Upgraded streak flame animation",
+                "assets": [
+                  {
+                    "name": "resonance-release.apk",
+                    "browser_download_url": "https://github.com/Bharathkrishna-76/resonance-releases/releases/download/v1.6.4/resonance-release.apk"
+                  }
+                ]
+              }
+            ]
+        """.trimIndent()
+        val fromList = GitHubReleaseResolver.mergeGitHubReleaseListJson(
+            baseConfig = paused,
+            jsonBody = listJson,
+            installedVersionCode = 21,
+            installedVersionName = "1.6.4",
+            preferGitHubOverBase = true
+        )!!
+        assertEquals(22, fromList.latestVersionCode)
+        assertTrue(
+            AppUpdateChecker.evaluate(fromList, installedVersionCode = 21, installedVersionName = "1.6.4")
+                is AppUpdateDecision.UpdateAvailable
         )
     }
 }

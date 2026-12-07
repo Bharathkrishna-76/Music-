@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Release tag (e.g. v1.6.4)'
-        required: true
-        default: 'v1.6.4'
+        description: 'Release tag (leave blank to auto-bump v1.6.<run>, or enter e.g. v1.7.0)'
+        required: false
+        default: ''
       release_notes:
         description: 'What changed in this update (leave blank to auto-list latest commits)'
         required: false
@@ -89,15 +89,43 @@ jobs:
       - name: Run unit tests
         run: ./gradlew :app:testDebugUnitTest --tests "com.example.domain.DomainParsersUnitTest"
 
-      - name: Build production APK (auto-versioned with baked-in release repo)
+      - name: Resolve release tag, build code & target repo
+        id: release_vars
         env:
-          TAG_NAME: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
-          TARGET_REPO: ${{ secrets.PUBLIC_RELEASE_REPO || github.repository }}
+          INPUT_TAG: ${{ inputs.release_tag || '' }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          RAW_TARGET_REPO: ${{ secrets.PUBLIC_RELEASE_REPO || github.repository }}
           RUN_NUMBER: ${{ github.run_number }}
         run: |
-          CLEAN_VERSION="${TAG_NAME#v}"
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            if [ -n "$INPUT_TAG" ]; then
+              RESOLVED_TAG="$INPUT_TAG"
+            else
+              RESOLVED_TAG="v1.6.${RUN_NUMBER}"
+            fi
+          else
+            RESOLVED_TAG="$REF_NAME"
+          fi
+          CLEAN_VERSION="${RESOLVED_TAG#v}"
           CLEAN_VERSION="${CLEAN_VERSION#V}"
           AUTO_CODE=$((10 + RUN_NUMBER))
+
+          # Normalize full GitHub URLs (if passed in PUBLIC_RELEASE_REPO) down to owner/repo
+          NORMALIZED_REPO=$(printf '%s' "$RAW_TARGET_REPO" | sed -E 's#^https?://(www\.)?github\.com/##; s#\.git$##; s#/*$##')
+
+          echo "tag_name=${RESOLVED_TAG}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${CLEAN_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${AUTO_CODE}" >> "$GITHUB_OUTPUT"
+          echo "target_repo=${NORMALIZED_REPO}" >> "$GITHUB_OUTPUT"
+          echo "Resolved release: tag=${RESOLVED_TAG}, v${CLEAN_VERSION} (Build ${AUTO_CODE}), repo=${NORMALIZED_REPO}"
+
+      - name: Build production APK (auto-versioned with baked-in release repo)
+        env:
+          CLEAN_VERSION: ${{ steps.release_vars.outputs.version_name }}
+          AUTO_CODE: ${{ steps.release_vars.outputs.version_code }}
+          TARGET_REPO: ${{ steps.release_vars.outputs.target_repo }}
+        run: |
           echo "Building Resonance v${CLEAN_VERSION} (Build ${AUTO_CODE}) linked to ${TARGET_REPO}"
           ./gradlew :app:assembleProduction \
             -PappVersionCode="$AUTO_CODE" \
@@ -107,8 +135,8 @@ jobs:
       - name: Verify APK metadata (APK-only release, no JSON asset)
         id: apk_meta
         env:
-          TAG_NAME: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
-          TARGET_REPO: ${{ secrets.PUBLIC_RELEASE_REPO || github.repository }}
+          TAG_NAME: ${{ steps.release_vars.outputs.tag_name }}
+          TARGET_REPO: ${{ steps.release_vars.outputs.target_repo }}
         run: |
           APK_SRC="app/build/outputs/apk/production/app-production.apk"
           cp "$APK_SRC" ./resonance-release.apk
@@ -151,12 +179,12 @@ jobs:
           path: ./resonance-release.apk
           retention-days: 30
 
-      - name: Publish GitHub Release (APK only, zero Node 20 warnings)
+      - name: Publish GitHub Release (APK only, always marked latest)
         id: publish_release
         env:
           GH_TOKEN: ${{ secrets.RELEASE_PUSH_TOKEN || secrets.GITHUB_TOKEN }}
-          TARGET_REPO: ${{ secrets.PUBLIC_RELEASE_REPO || github.repository }}
-          TAG_NAME: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
+          TARGET_REPO: ${{ steps.release_vars.outputs.target_repo }}
+          TAG_NAME: ${{ steps.release_vars.outputs.tag_name }}
           VERSION_NAME: ${{ steps.apk_meta.outputs.version_name }}
           VERSION_CODE: ${{ steps.apk_meta.outputs.version_code }}
           INPUT_NOTES: ${{ inputs.release_notes || '' }}
@@ -180,12 +208,14 @@ jobs:
             gh release upload "$TAG_NAME" ./resonance-release.apk --repo "$TARGET_REPO" --clobber
             gh release edit "$TAG_NAME" --repo "$TARGET_REPO" \
               --title "Resonance v${VERSION_NAME} (Build ${VERSION_CODE})" \
-              --notes "$NOTES_BODY"
+              --notes "$NOTES_BODY" \
+              --latest
           else
             gh release create "$TAG_NAME" ./resonance-release.apk \
               --repo "$TARGET_REPO" \
               --title "Resonance v${VERSION_NAME} (Build ${VERSION_CODE})" \
-              --notes "$NOTES_BODY"
+              --notes "$NOTES_BODY" \
+              --latest
           fi
 
       - name: Auto-publish update pop-up to Firestore (when FIREBASE_SERVICE_ACCOUNT_JSON is set)

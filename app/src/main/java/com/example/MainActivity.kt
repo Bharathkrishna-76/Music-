@@ -458,13 +458,11 @@ private fun ResonanceAuthenticatedShell(
     LaunchedEffect(appSettings.lastSeenInstalledVersionCode) {
         val currentCode = BuildConfig.VERSION_CODE
         val prevCode = appSettings.lastSeenInstalledVersionCode
-        if (currentCode > prevCode) {
+        if (currentCode != prevCode) {
             prefs.setLastSeenInstalledVersionCode(currentCode)
-            if (appSettings.dismissedUpdateVersionCode in 1..currentCode) {
-                prefs.setDismissedUpdateVersionCode(0)
-            }
-            if (prevCode > 0) {
-                snackbarHostState.showSnackbar("Updated to Resonance v${BuildConfig.VERSION_NAME}!")
+            prefs.clearStaleUpdateTracking(currentCode)
+            if (prevCode > 0 && currentCode > prevCode) {
+                snackbarHostState.showSnackbar("Updated to Resonance v${BuildConfig.VERSION_NAME} (Build $currentCode)!")
             }
         }
     }
@@ -929,7 +927,8 @@ private fun ResonanceAuthenticatedShell(
                                             onOpenStreakSheet = { showStreakSheet = true },
                                             appReleaseConfig = appReleaseConfig,
                                             onCheckForUpdatesClick = {
-                                                catalogViewModel.refreshAppReleaseConfig { freshConfig ->
+                                                catalogViewModel.refreshAppReleaseConfig { result ->
+                                                    val freshConfig = result.config
                                                     val check = AppUpdateChecker.evaluate(
                                                         config = freshConfig,
                                                         installedVersionCode = BuildConfig.VERSION_CODE,
@@ -944,15 +943,17 @@ private fun ResonanceAuthenticatedShell(
                                                             manualUpdatePrompt = check
                                                         }
                                                         AppUpdateDecision.UpToDate -> {
+                                                            val repoNote = result.checkedRepo.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
                                                             val statusText = when {
+                                                                !result.errorDetail.isNullOrBlank() -> result.errorDetail
                                                                 freshConfig == null ->
-                                                                    "No update published in Creator Studio yet (Installed v${BuildConfig.VERSION_NAME} Build ${BuildConfig.VERSION_CODE})."
+                                                                    "No release found$repoNote • Installed v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})."
                                                                 !freshConfig.isActive ->
-                                                                    "Updates are currently paused in Creator Studio (v${freshConfig.latestVersionName})."
+                                                                    "Updates are currently paused (v${freshConfig.latestVersionName})."
                                                                 AppUpdateChecker.normalizeUpdateUrl(freshConfig.downloadUrl) == null ->
                                                                     "Published release is missing a valid https:// APK download link."
                                                                 else ->
-                                                                    "Up to date • Installed v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE}) / Server v${freshConfig.latestVersionName} (Build ${freshConfig.latestVersionCode})."
+                                                                    "Up to date$repoNote • Installed v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE}) / Latest v${freshConfig.latestVersionName} (Build ${freshConfig.latestVersionCode})."
                                                             }
                                                             scope.launch {
                                                                 snackbarHostState.showSnackbar(statusText)
@@ -1128,8 +1129,9 @@ private fun ResonanceAuthenticatedShell(
                                     updateCheckStatus = adminUpdateStatus,
                                     onCheckForUpdates = {
                                         isCheckingAdminUpdate = true
-                                        catalogViewModel.refreshAppReleaseConfig { freshConfig ->
+                                        catalogViewModel.refreshAppReleaseConfig { result ->
                                             isCheckingAdminUpdate = false
+                                            val freshConfig = result.config
                                             val check = AppUpdateChecker.evaluate(
                                                 config = freshConfig,
                                                 installedVersionCode = BuildConfig.VERSION_CODE,
@@ -1141,11 +1143,18 @@ private fun ResonanceAuthenticatedShell(
                                             )
                                             when (check) {
                                                 is AppUpdateDecision.UpdateAvailable -> {
-                                                    adminUpdateStatus = "Update v${check.config.latestVersionName} ready to install."
+                                                    adminUpdateStatus = "Update v${check.config.latestVersionName} (Build ${check.config.latestVersionCode}) ready to install."
                                                     manualUpdatePrompt = check
                                                 }
                                                 AppUpdateDecision.UpToDate -> {
-                                                    adminUpdateStatus = "Up to date • Resonance v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})."
+                                                    val repoLabel = result.checkedRepo.takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
+                                                    adminUpdateStatus = when {
+                                                        !result.errorDetail.isNullOrBlank() -> result.errorDetail
+                                                        freshConfig != null ->
+                                                            "Up to date$repoLabel • Installed v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE}) / Latest v${freshConfig.latestVersionName} (Build ${freshConfig.latestVersionCode})."
+                                                        else ->
+                                                            "No release detected$repoLabel • Installed v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})."
+                                                    }
                                                 }
                                             }
                                         }
