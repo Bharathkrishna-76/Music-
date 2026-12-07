@@ -238,6 +238,7 @@ data class AppReleaseConfig(
     val latestVersionCode: Int = 1,
     val latestVersionName: String = "1.0.0",
     val downloadUrl: String = "",
+    val screenshotUrl: String = "",
     val releaseNotes: String = "",
     @get:PropertyName("isMandatory")
     @field:PropertyName("isMandatory")

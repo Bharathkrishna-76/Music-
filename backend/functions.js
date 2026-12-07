@@ -11,8 +11,7 @@ if (!admin.apps.length) {
   admin.initializeApp();
 }
 
-const DATABASE_ID =
-  process.env.FIRESTORE_DATABASE_ID || "ai-studio-android-resonanc-c1cc7e01-6239-406b-a478-dca03276f3cd";
+const DATABASE_ID = process.env.FIRESTORE_DATABASE_ID || "(default)";
 
 exports.onPlayEventCreated = onDocumentCreated(
   {
@@ -24,7 +23,7 @@ exports.onPlayEventCreated = onDocumentCreated(
     const songId = data?.songId;
     if (!songId) return;
 
-    const db = getFirestore(DATABASE_ID);
+    const db = DATABASE_ID === "(default)" ? getFirestore() : getFirestore(DATABASE_ID);
     await db
       .collection("songs")
       .doc(songId)

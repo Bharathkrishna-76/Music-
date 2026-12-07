@@ -38,9 +38,14 @@ object AppUpdateChecker {
         if (normalizeUpdateUrl(config.downloadUrl) == null) return AppUpdateDecision.UpToDate
 
         // Once updated to latest (or newer), never ask for update again — also honor verified
-        // post-download APK reinstalls on devices where remote metadata slightly outpaced APK code.
+        // post-download APK reinstalls and semantic versionName parity (e.g. 1.6.2 >= 1.6.2) so
+        // users can never get stuck in an update loop even if an admin mistyped versionCode.
         val effectiveInstalledCode = maxOf(installedVersionCode, completedVersionCode)
         if (effectiveInstalledCode >= config.latestVersionCode) {
+            return AppUpdateDecision.UpToDate
+        }
+        val semVerDiff = compareVersionNames(installedVersionName, config.latestVersionName)
+        if (semVerDiff != null && semVerDiff >= 0) {
             return AppUpdateDecision.UpToDate
         }
 
@@ -55,6 +60,37 @@ object AppUpdateChecker {
             installedVersionCode = installedVersionCode,
             installedVersionName = installedVersionName
         )
+    }
+
+    /**
+     * Compares dotted numeric semantic versions such as "1.6.2" vs "1.6.1" (optionally prefixed
+     * with "v" or suffixed with "-rc1"). Returns > 0 if [installed] > [target], 0 if equal,
+     * < 0 if [installed] < [target], or null if either string cannot be parsed cleanly.
+     */
+    fun compareVersionNames(installed: String, target: String): Int? {
+        val left = parseNumericVersionParts(installed) ?: return null
+        val right = parseNumericVersionParts(target) ?: return null
+        val maxLen = maxOf(left.size, right.size)
+        for (i in 0 until maxLen) {
+            val l = left.getOrElse(i) { 0 }
+            val r = right.getOrElse(i) { 0 }
+            if (l != r) return l.compareTo(r)
+        }
+        return 0
+    }
+
+    private fun parseNumericVersionParts(raw: String): List<Int>? {
+        val cleaned = raw.trim()
+            .removePrefix("v")
+            .removePrefix("V")
+            .substringBefore('-')
+            .substringBefore('+')
+            .trim()
+        if (cleaned.isBlank()) return null
+        val parts = cleaned.split('.')
+        if (parts.isEmpty()) return null
+        val nums = parts.map { it.toIntOrNull() ?: return null }
+        return nums
     }
 
     /**

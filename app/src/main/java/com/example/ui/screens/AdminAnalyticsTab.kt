@@ -30,11 +30,13 @@ import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.foundation.clickable
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -89,11 +91,23 @@ private val FlameOrange = Color(0xFFFF6B2B)
  */
 fun LazyListScope.adminAnalyticsContent(
     analytics: AdminAnalyticsData,
-    onPreviewSong: (Song) -> Unit
+    onPreviewSong: (Song) -> Unit,
+    onOpenUsersTab: (AdminUserFilter) -> Unit = {}
 ) {
     // 1. Executive KPI Grid (2x2)
     item(key = "analytics_kpi_grid") {
-        AnalyticsKpiGrid(analytics = analytics)
+        AnalyticsKpiGrid(
+            analytics = analytics,
+            onOpenUsersTab = onOpenUsersTab
+        )
+    }
+
+    // 1b. Total & Active Users Quick Directory Card
+    item(key = "analytics_users_preview") {
+        TotalAndActiveUsersPreviewCard(
+            analytics = analytics,
+            onOpenUsersTab = onOpenUsersTab
+        )
     }
 
     // 2. Daily Watch Time (7-Day Bar Chart + DAU Strip)
@@ -135,7 +149,10 @@ fun LazyListScope.adminAnalyticsContent(
 }
 
 @Composable
-private fun AnalyticsKpiGrid(analytics: AdminAnalyticsData) {
+private fun AnalyticsKpiGrid(
+    analytics: AdminAnalyticsData,
+    onOpenUsersTab: (AdminUserFilter) -> Unit
+) {
     val responsive = LocalResponsiveWindowInfo.current
     val avgStreakText = String.format(Locale.US, "%.1f", analytics.avgStreak)
     Column(
@@ -158,12 +175,15 @@ private fun AnalyticsKpiGrid(analytics: AdminAnalyticsData) {
                 modifier = Modifier.weight(1f)
             )
             AnalyticsKpiTile(
-                title = "Active Users Today",
-                value = "${analytics.activeUsersToday}",
-                subtitle = "${analytics.activeUsersWeek} this week • ${analytics.totalRegisteredUsers} total",
+                title = "Active / Total Users",
+                value = "${analytics.activeUsersToday} / ${analytics.totalRegisteredUsers}",
+                subtitle = "${analytics.activeUsersWeek} active 7d • Tap list",
                 icon = Icons.Filled.Group,
                 accent = EmeraldSuccess,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable { onOpenUsersTab(AdminUserFilter.ACTIVE_TODAY) }
+                    .testTag("admin_kpi_users_tile")
             )
         }
         Row(
@@ -253,6 +273,136 @@ private fun AnalyticsKpiTile(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+        }
+    }
+}
+
+@Composable
+private fun TotalAndActiveUsersPreviewCard(
+    analytics: AdminAnalyticsData,
+    onOpenUsersTab: (AdminUserFilter) -> Unit
+) {
+    val neu = LocalNeumorphicColors.current
+    val responsive = LocalResponsiveWindowInfo.current
+    val previewUsers = analytics.allUsers.take(5)
+
+    NeumorphicCard(
+        cornerRadius = 22.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = responsive.horizontalPadding)
+            .testTag("admin_users_preview_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(if (responsive.isSmallWidth) 14.dp else 18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Filled.Group, contentDescription = null, tint = EmeraldSuccess)
+                    Column {
+                        Text(
+                            text = "Total & Active Users",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = neu.textPrimary
+                        )
+                        Text(
+                            text = "${analytics.totalRegisteredUsers} total • ${analytics.activeUsersToday} active today • ${analytics.activeUsersWeek} this week",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = neu.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                TextButton(
+                    onClick = { onOpenUsersTab(AdminUserFilter.ALL) },
+                    modifier = Modifier.testTag("admin_view_all_users_button")
+                ) {
+                    Text("View All", color = CyanAccent, fontWeight = FontWeight.SemiBold)
+                }
+            }
+
+            if (previewUsers.isEmpty()) {
+                Text(
+                    text = "Registered Google users will appear here automatically.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = neu.textSecondary
+                )
+            } else {
+                previewUsers.forEachIndexed { idx, user ->
+                    val statusColor = when {
+                        user.isActiveToday -> EmeraldSuccess
+                        user.isActiveWeek -> CyanAccent
+                        else -> neu.textMuted
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(statusColor.copy(alpha = 0.18f))
+                        ) {
+                            Text(
+                                text = user.displayName.take(1).uppercase().ifBlank { "U" },
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = statusColor
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = user.displayName,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = neu.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = user.email.ifBlank { "Seen ${formatRelativeUserTime(user.lastActiveMs)}" },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = neu.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = statusColor.copy(alpha = 0.15f)
+                        ) {
+                            Text(
+                                text = when {
+                                    user.isActiveToday -> "Active Today"
+                                    user.isActiveWeek -> "Active 7d"
+                                    else -> "Offline"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = statusColor,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                    if (idx < previewUsers.lastIndex) {
+                        HorizontalDivider(color = neu.borderHighlight.copy(alpha = 0.35f))
+                    }
+                }
+            }
         }
     }
 }

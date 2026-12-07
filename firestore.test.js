@@ -353,3 +353,68 @@ test("ListeningStats enforces per-user ownership for writes while allowing admin
     })
   );
 });
+
+test("AppReleaseConfig allows admin writes with optional screenshotUrl, blocks unsafe URLs and listener writes", async () => {
+  await seedAdmin();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID).firestore();
+
+  await assertSucceeds(
+    adminDb.collection("appConfig").doc("release").set({
+      latestVersionCode: 9,
+      latestVersionName: "1.6.2",
+      downloadUrl: "https://github.com/org/repo/releases/download/v1.6.2/resonance-release.apk",
+      screenshotUrl: "https://lh3.googleusercontent.com/d/1AbCdEfGhIjKlMnOpQrStUv=w1000",
+      releaseNotes: "Version & screenshot preview support",
+      isMandatory: false,
+      isActive: true,
+      updatedAt: ts(),
+    })
+  );
+
+  // Signed-in listeners can read release metadata, but cannot modify or list appConfig
+  await assertSucceeds(aliceDb.collection("appConfig").doc("release").get());
+  await assertFails(aliceDb.collection("appConfig").get());
+  await assertFails(
+    aliceDb.collection("appConfig").doc("release").update({
+      isActive: false,
+      updatedAt: ts(),
+    })
+  );
+
+  // Unsafe screenshot URL rejected
+  await assertFails(
+    adminDb.collection("appConfig").doc("release").set({
+      latestVersionCode: 10,
+      latestVersionName: "1.6.3",
+      downloadUrl: "https://example.com/resonance-release.apk",
+      screenshotUrl: "javascript:alert(1)",
+      releaseNotes: "Bad screenshot",
+      isMandatory: false,
+      isActive: true,
+      updatedAt: ts(),
+    })
+  );
+});
+
+test("Server-side admin check on /admins/{uid} allows admin self-get and blocks listeners, cross-reads, lists, and writes", async () => {
+  await seedAdmin();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true }).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, { email: "admin@example.com", email_verified: true }).firestore();
+  const claimAdminDb = testEnv.authenticatedContext("claim_admin_1", { admin: true }).firestore();
+
+  // Verified admins can check their own UID (even if no doc exists for claim-based admin)
+  await assertSucceeds(adminDb.collection("admins").doc(ADMIN_UID).get());
+  await assertSucceeds(claimAdminDb.collection("admins").doc("claim_admin_1").get());
+
+  // Cross-admin reads, list queries, and all client writes are blocked
+  await assertFails(adminDb.collection("admins").doc("claim_admin_1").get());
+  await assertFails(adminDb.collection("admins").get());
+  await assertFails(adminDb.collection("admins").doc(ADMIN_UID).set({ enabled: true }));
+
+  // Regular listeners are denied even on their own UID
+  await assertFails(aliceDb.collection("admins").doc(ALICE_UID).get());
+  await assertFails(aliceDb.collection("admins").doc(ALICE_UID).set({ enabled: true }));
+});
+
+

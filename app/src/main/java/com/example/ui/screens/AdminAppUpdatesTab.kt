@@ -4,13 +4,16 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -22,16 +25,20 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Android
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.PauseCircle
 import androidx.compose.material.icons.filled.Publish
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -66,8 +73,11 @@ import com.example.BuildConfig
 import com.example.data.remote.DriveApkUploadResult
 import com.example.domain.model.AppReleaseConfig
 import com.example.domain.update.AppUpdateChecker
+import com.example.domain.update.AppUpdateDecision
+import com.example.ui.components.AppUpdateDialog
 import com.example.ui.components.LocalResponsiveWindowInfo
 import com.example.ui.components.NeumorphicCard
+import com.example.ui.components.ResonanceArtwork
 import com.example.ui.components.openExternalUpdateUrl
 import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.CyanAccent
@@ -81,12 +91,15 @@ import com.example.ui.viewmodel.DriveUploadUiState
 fun AdminAppUpdatesTabContent(
     currentRelease: AppReleaseConfig?,
     apkUploadState: DriveUploadUiState,
+    screenshotUploadState: DriveUploadUiState,
     isSaving: Boolean,
     onUploadApkToDrive: (android.net.Uri, onUploaded: (DriveApkUploadResult) -> Unit) -> Unit,
+    onUploadScreenshotToDrive: (android.net.Uri, onUploaded: (String) -> Unit) -> Unit,
     onSaveRelease: (
         latestVersionCode: Int,
         latestVersionName: String,
         downloadUrl: String,
+        screenshotUrl: String,
         releaseNotes: String,
         isMandatory: Boolean,
         isActive: Boolean
@@ -111,6 +124,7 @@ fun AdminAppUpdatesTabContent(
         )
     }
     var downloadUrl by remember { mutableStateOf(currentRelease?.downloadUrl.orEmpty()) }
+    var screenshotUrl by remember { mutableStateOf(currentRelease?.screenshotUrl.orEmpty()) }
     var releaseNotes by remember {
         mutableStateOf(
             currentRelease?.releaseNotes?.takeIf { it.isNotBlank() }
@@ -122,6 +136,7 @@ fun AdminAppUpdatesTabContent(
     var autoPublishOnApkUpload by remember { mutableStateOf(true) }
     var lastUploadedApkName by remember { mutableStateOf<String?>(null) }
     var lastUploadedApkCode by remember { mutableStateOf<Int?>(null) }
+    var showPreviewPopup by remember { mutableStateOf(false) }
 
     // Sync initial fields when Firestore loads existing release config for the first time
     var syncedFromRemote by remember { mutableStateOf(false) }
@@ -130,12 +145,23 @@ fun AdminAppUpdatesTabContent(
             versionCodeText = currentRelease.latestVersionCode.toString()
             versionName = currentRelease.latestVersionName
             downloadUrl = currentRelease.downloadUrl
+            screenshotUrl = currentRelease.screenshotUrl
             if (currentRelease.releaseNotes.isNotBlank()) {
                 releaseNotes = currentRelease.releaseNotes
             }
             isMandatory = currentRelease.isMandatory
             isActive = currentRelease.isActive
             syncedFromRemote = true
+        }
+    }
+
+    val screenshotPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            onUploadScreenshotToDrive(uri) { uploadedUrl ->
+                screenshotUrl = uploadedUrl
+            }
         }
     }
 
@@ -165,6 +191,7 @@ fun AdminAppUpdatesTabContent(
                         resolvedCode.coerceAtLeast(1),
                         resolvedName,
                         result.downloadUrl,
+                        screenshotUrl.trim(),
                         releaseNotes.trim(),
                         isMandatory,
                         true
@@ -175,6 +202,7 @@ fun AdminAppUpdatesTabContent(
     }
 
     val isUploadingApk = apkUploadState is DriveUploadUiState.InProgress
+    val isUploadingScreenshot = screenshotUploadState is DriveUploadUiState.InProgress
     val parsedVersionCode = versionCodeText.trim().toIntOrNull()
     val urlValid = AppUpdateChecker.resolveDirectDownloadUrl(downloadUrl) != null
     val hasApkVersionMismatch = lastUploadedApkCode != null &&
@@ -288,6 +316,30 @@ fun AdminAppUpdatesTabContent(
                                     color = neu.textSecondary
                                 )
                             }
+                        }
+                    }
+
+                    // 3-Step Release Workflow Summary
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = CyanAccent.copy(alpha = 0.10f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "Release Workflow",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = CyanAccent
+                            )
+                            Text(
+                                text = "1. Build APK (or GitHub Release tag v*) → 2. Upload APK to Drive or paste direct HTTPS link → 3. Publish to push Home Screen pop-up + Update banner to all listeners.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = neu.textSecondary
+                            )
                         }
                     }
                 }
@@ -482,7 +534,7 @@ fun AdminAppUpdatesTabContent(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
-                    text = "2. Release Version & Rollout Settings",
+                    text = "2. Release Version, Screenshot & Rollout Settings",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
                     color = neu.textPrimary
@@ -520,13 +572,58 @@ fun AdminAppUpdatesTabContent(
                         value = versionName,
                         onValueChange = { versionName = it.take(40) },
                         label = { Text("Version Name *") },
-                        placeholder = { Text("e.g. 1.5.0") },
+                        placeholder = { Text("e.g. 1.6.2") },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .weight(1f)
                             .testTag("admin_update_version_name_input")
                     )
+                }
+
+                // Quick Version Preset Chips
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            versionCodeText = installedCode.toString()
+                            versionName = installedName
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("admin_version_match_current_button")
+                    ) {
+                        Text(
+                            text = "This Build (v$installedName)",
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val nextCode = (parsedVersionCode ?: installedCode) + 1
+                            versionCodeText = nextCode.toString()
+                            versionName = suggestNextVersionName(versionName.ifBlank { installedName })
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("admin_version_bump_next_button")
+                    ) {
+                        Text(
+                            text = "Bump Next (+1)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = VioletPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
 
                 if (hasApkVersionMismatch) {
@@ -554,7 +651,7 @@ fun AdminAppUpdatesTabContent(
                     value = downloadUrl,
                     onValueChange = { downloadUrl = it.take(1000) },
                     label = { Text("APK Download / Store Link *") },
-                    placeholder = { Text("Auto-filled after APK upload or paste Drive/Play URL") },
+                    placeholder = { Text("Auto-filled after APK upload or paste GitHub/Drive URL") },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
                     trailingIcon = {
@@ -587,6 +684,120 @@ fun AdminAppUpdatesTabContent(
                         .fillMaxWidth()
                         .testTag("admin_update_url_input")
                 )
+
+                // Release Screenshot (Optional) section for Home Screen Update Pop-Up
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
+                    border = BorderStroke(1.dp, VioletPrimary.copy(alpha = 0.2f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Image,
+                                contentDescription = null,
+                                tint = VioletPrimary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Release Screenshot Preview (Optional)",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = neu.textPrimary
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                screenshotPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            enabled = !isUploadingScreenshot && !isSaving,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("admin_pick_update_screenshot_button")
+                        ) {
+                            if (isUploadingScreenshot) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = VioletPrimary
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Uploading Screenshot...", color = VioletPrimary)
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Filled.AddPhotoAlternate,
+                                    contentDescription = null,
+                                    tint = VioletPrimary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Pick & Upload Screenshot to Drive", color = VioletPrimary)
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = screenshotUrl,
+                            onValueChange = { screenshotUrl = it.take(1000) },
+                            label = { Text("Screenshot Image URL") },
+                            placeholder = { Text("Auto-filled or paste https:// / Drive image link") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            trailingIcon = {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(
+                                        onClick = {
+                                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                            val pasted = clipboard?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.trim()
+                                            if (!pasted.isNullOrBlank()) {
+                                                screenshotUrl = pasted
+                                            } else {
+                                                Toast.makeText(context, "Clipboard is empty.", Toast.LENGTH_SHORT).show()
+                                            }
+                                        },
+                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                    ) {
+                                        Icon(Icons.Filled.ContentPaste, contentDescription = "Paste screenshot link", tint = VioletPrimary)
+                                    }
+                                    if (screenshotUrl.isNotBlank()) {
+                                        IconButton(
+                                            onClick = { screenshotUrl = "" },
+                                            modifier = Modifier.minimumInteractiveComponentSize()
+                                        ) {
+                                            Icon(Icons.Filled.Close, contentDescription = "Clear screenshot", tint = RoseFavourite)
+                                        }
+                                    }
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("admin_update_screenshot_url_input")
+                        )
+
+                        if (screenshotUrl.isNotBlank()) {
+                            ResonanceArtwork(
+                                imageUrl = screenshotUrl,
+                                contentDescription = "Selected update release screenshot preview",
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(16f / 9f)
+                                    .testTag("admin_update_screenshot_preview")
+                            )
+                        }
+                    }
+                }
 
                 OutlinedTextField(
                     value = releaseNotes,
@@ -650,6 +861,7 @@ fun AdminAppUpdatesTabContent(
                             code,
                             versionName.trim().ifBlank { suggestNextVersionName(installedName) },
                             downloadUrl.trim(),
+                            screenshotUrl.trim(),
                             releaseNotes.trim(),
                             isMandatory,
                             isActive
@@ -657,6 +869,7 @@ fun AdminAppUpdatesTabContent(
                     },
                     enabled = !isSaving &&
                         !isUploadingApk &&
+                        !isUploadingScreenshot &&
                         !hasApkVersionMismatch &&
                         parsedVersionCode != null &&
                         versionName.isNotBlank() &&
@@ -685,6 +898,20 @@ fun AdminAppUpdatesTabContent(
                     }
                 }
 
+                OutlinedButton(
+                    onClick = { showPreviewPopup = true },
+                    enabled = versionName.isNotBlank() && parsedVersionCode != null,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("admin_preview_update_popup_button")
+                ) {
+                    Icon(Icons.Filled.Visibility, contentDescription = null, modifier = Modifier.size(18.dp), tint = VioletPrimary)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Preview Home Screen Pop-Up", color = VioletPrimary)
+                }
+
                 if (currentRelease?.isMandatory == true) {
                     OutlinedButton(
                         onClick = {
@@ -693,6 +920,7 @@ fun AdminAppUpdatesTabContent(
                                 currentRelease.latestVersionCode,
                                 currentRelease.latestVersionName,
                                 currentRelease.downloadUrl,
+                                currentRelease.screenshotUrl,
                                 currentRelease.releaseNotes,
                                 false,
                                 currentRelease.isActive
@@ -720,6 +948,7 @@ fun AdminAppUpdatesTabContent(
                                 currentRelease.latestVersionCode,
                                 currentRelease.latestVersionName,
                                 currentRelease.downloadUrl,
+                                currentRelease.screenshotUrl,
                                 currentRelease.releaseNotes,
                                 false,
                                 false
@@ -751,6 +980,7 @@ fun AdminAppUpdatesTabContent(
                                 installedCode,
                                 installedName,
                                 currentRelease.downloadUrl,
+                                currentRelease.screenshotUrl,
                                 currentRelease.releaseNotes,
                                 false,
                                 false
@@ -770,6 +1000,30 @@ fun AdminAppUpdatesTabContent(
                 }
             }
         }
+    }
+
+    if (showPreviewPopup) {
+        val previewConfig = AppReleaseConfig(
+            latestVersionCode = parsedVersionCode ?: (installedCode + 1),
+            latestVersionName = versionName.trim().ifBlank { suggestNextVersionName(installedName) },
+            downloadUrl = downloadUrl.trim().ifBlank { "https://example.com/resonance-release.apk" },
+            screenshotUrl = screenshotUrl.trim(),
+            releaseNotes = releaseNotes.trim(),
+            isMandatory = isMandatory,
+            isActive = true
+        )
+        AppUpdateDialog(
+            update = AppUpdateDecision.UpdateAvailable(
+                config = previewConfig,
+                installedVersionCode = installedCode,
+                installedVersionName = installedName
+            ),
+            isAdmin = true,
+            isPreview = true,
+            onUpdateNow = {},
+            onLater = { showPreviewPopup = false },
+            onSkipVersion = { showPreviewPopup = false }
+        )
     }
 }
 

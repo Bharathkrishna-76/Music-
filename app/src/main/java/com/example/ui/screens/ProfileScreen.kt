@@ -140,10 +140,10 @@ fun ProfileScreen(
 
     val displayName = userProfile?.displayName?.takeIf { it.isNotBlank() }
         ?: firebaseUser?.displayName
-        ?: "Guest Listener"
+        ?: "Resonance Listener"
     val email = userProfile?.email?.takeIf { it.isNotBlank() }
         ?: firebaseUser?.email
-        ?: "Browsing as guest"
+        ?: ""
     val photoUrl = userProfile?.photoUrl ?: firebaseUser?.photoUrl?.toString()
     val notificationsEnabled = userProfile?.notificationsEnabled ?: true
 

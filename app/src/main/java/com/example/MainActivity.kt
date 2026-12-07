@@ -126,6 +126,7 @@ import com.example.security.AppIntegrityGuard
 import com.example.security.IntegrityBlockedScreen
 import com.example.security.IntegrityResult
 import com.example.ui.screens.ProfileScreen
+import com.example.ui.screens.TermsAcceptanceGateScreen
 import com.example.ui.screens.TrackOptionsBottomSheet
 import com.example.ui.screens.VideosScreen
 import com.example.ui.theme.LocalIsDarkTheme
@@ -232,29 +233,38 @@ class MainActivity : ComponentActivity() {
                         targetState = Triple(
                             authUiState.isSplashVisible,
                             appSettings.onboardingCompleted,
-                            appSettings.skipAuthRequested to currentUser?.uid
+                            appSettings.termsAccepted to currentUser?.uid
                         ),
                         transitionSpec = { fadeIn() togetherWith fadeOut() },
                         label = "root_gate"
                     ) { (showSplash, onboardingCompleted, authInfo) ->
-                        val (skipAuthRequested, uid) = authInfo
+                        val (termsAccepted, uid) = authInfo
                         when {
                             showSplash -> AnimatedSplashScreen()
                             !onboardingCompleted -> OnboardingScreen(
                                 onFinished = { authViewModel.completeOnboarding() }
                             )
-                            uid == null && !skipAuthRequested -> GoogleSignInScreen(
+                            uid == null -> GoogleSignInScreen(
                                 isSigningIn = authUiState.isSigningIn,
                                 authError = authUiState.authError,
+                                initialTermsAccepted = termsAccepted,
+                                onTermsAcceptedChange = { accepted ->
+                                    if (accepted) {
+                                        authViewModel.acceptTerms()
+                                    }
+                                },
                                 onSignInClick = { activity -> authViewModel.signInWithGoogle(activity) },
-                                onSkip = { authViewModel.skipAuth() },
                                 onDismissError = { authViewModel.clearAuthError() }
                             )
+                            !termsAccepted -> TermsAcceptanceGateScreen(
+                                userEmail = currentUser?.email,
+                                onAcceptAndProceed = { authViewModel.acceptTerms() },
+                                onSignOut = { authViewModel.signOut(context) }
+                            )
                             else -> {
-                                val activeUid = uid ?: "guest_local_visitor"
-                                key(activeUid) {
+                                key(uid) {
                                     ResonanceAuthenticatedShell(
-                                        uid = activeUid,
+                                        uid = uid,
                                         firebaseUser = currentUser,
                                         userProfile = userProfile,
                                         isTrustedAdmin = authUiState.isTrustedAdmin,
@@ -461,6 +471,22 @@ private fun ResonanceAuthenticatedShell(
         maxOf(appSettings.completedUpdateVersionCode, appSettings.pendingUpdateVersionCode)
     } else {
         appSettings.completedUpdateVersionCode
+    }
+
+    val homeBannerUpdate = remember(
+        appReleaseConfig,
+        effectiveCompletedVersionCode,
+        isTrustedAdmin
+    ) {
+        AppUpdateChecker.evaluate(
+            config = appReleaseConfig,
+            installedVersionCode = BuildConfig.VERSION_CODE,
+            installedVersionName = BuildConfig.VERSION_NAME,
+            dismissedVersionCode = 0,
+            ignoreDismissed = true,
+            isAdmin = isTrustedAdmin,
+            completedVersionCode = effectiveCompletedVersionCode
+        ) as? AppUpdateDecision.UpdateAvailable
     }
 
     val autoUpdateDecision = remember(
@@ -725,7 +751,11 @@ private fun ResonanceAuthenticatedShell(
                                             },
                                             listeningStats = listeningStats,
                                             playlistsCount = userPlaylists.size,
-                                            onOpenStreakSheet = { showStreakSheet = true }
+                                            onOpenStreakSheet = { showStreakSheet = true },
+                                            availableUpdate = homeBannerUpdate,
+                                            onOpenUpdatePopup = {
+                                                homeBannerUpdate?.let { manualUpdatePrompt = it }
+                                            }
                                         )
                                     }
 
@@ -1236,10 +1266,6 @@ private fun ResonanceAuthenticatedShell(
                             targetVersionCode = update.config.latestVersionCode,
                             baselineInstallTimeMs = currentInstallTimeMs
                         )
-                    }
-                    if (!update.config.isMandatory || isTrustedAdmin) {
-                        dismissedUpdateForSession = true
-                        manualUpdatePrompt = null
                     }
                 },
                 onLater = {

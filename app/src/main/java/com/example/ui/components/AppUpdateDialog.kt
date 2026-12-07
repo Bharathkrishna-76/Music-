@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import android.app.DownloadManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -7,12 +8,15 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.widget.Toast
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -26,8 +30,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.InstallMobile
 import androidx.compose.material.icons.filled.NewReleases
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.Button
@@ -39,11 +48,16 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -94,6 +108,27 @@ fun openExternalUpdateUrl(context: Context, rawUrl: String): Boolean {
     }.getOrDefault(false)
 }
 
+/**
+ * Opens the system Downloads screen via standard zero-permission
+ * [DownloadManager.ACTION_VIEW_DOWNLOADS] so the user can tap their downloaded APK
+ * and install it with Android's built-in Package Installer.
+ */
+fun openSystemDownloads(context: Context): Boolean {
+    return runCatching {
+        val intent = Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+        true
+    }.onFailure {
+        Toast.makeText(
+            context,
+            "Open your notification bar or Files → Downloads to install the update.",
+            Toast.LENGTH_LONG
+        ).show()
+    }.getOrDefault(false)
+}
+
 @Suppress("DEPRECATION")
 private fun resolvePreferredBrowserPackage(context: Context): String? {
     return runCatching {
@@ -120,6 +155,7 @@ private fun resolvePreferredBrowserPackage(context: Context): String? {
 fun AppUpdateDialog(
     update: AppUpdateDecision.UpdateAvailable,
     isAdmin: Boolean = false,
+    isPreview: Boolean = false,
     onUpdateNow: () -> Unit,
     onLater: () -> Unit,
     onSkipVersion: () -> Unit,
@@ -128,7 +164,10 @@ fun AppUpdateDialog(
     val context = LocalContext.current
     val neu = LocalNeumorphicColors.current
     val config = update.config
-    val canDismiss = !config.isMandatory || isAdmin
+    val canDismiss = isPreview || !config.isMandatory || isAdmin
+    var downloadTriggered by rememberSaveable(config.latestVersionCode, isPreview) {
+        mutableStateOf(false)
+    }
 
     Dialog(
         onDismissRequest = {
@@ -158,6 +197,22 @@ fun AppUpdateDialog(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
+                if (isPreview) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = CyanAccent.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.4f))
+                    ) {
+                        Text(
+                            text = "HOME POP-UP PREVIEW",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = CyanAccent,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+
                 // Header Badge Icon
                 Box(
                     contentAlignment = Alignment.Center,
@@ -166,14 +221,18 @@ fun AppUpdateDialog(
                         .clip(CircleShape)
                         .background(
                             Brush.linearGradient(
-                                listOf(VioletPrimary.copy(alpha = 0.24f), CyanAccent.copy(alpha = 0.22f))
+                                if (downloadTriggered) {
+                                    listOf(EmeraldSuccess.copy(alpha = 0.28f), CyanAccent.copy(alpha = 0.22f))
+                                } else {
+                                    listOf(VioletPrimary.copy(alpha = 0.24f), CyanAccent.copy(alpha = 0.22f))
+                                }
                             )
                         )
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.SystemUpdate,
+                        imageVector = if (downloadTriggered) Icons.Filled.InstallMobile else Icons.Filled.SystemUpdate,
                         contentDescription = null,
-                        tint = VioletPrimary,
+                        tint = if (downloadTriggered) EmeraldSuccess else VioletPrimary,
                         modifier = Modifier.size(34.dp)
                     )
                 }
@@ -183,7 +242,11 @@ fun AppUpdateDialog(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = if (config.isMandatory) "Important App Update" else "New Update Available",
+                        text = when {
+                            downloadTriggered -> "Ready to Install Update"
+                            config.isMandatory -> "Important App Update"
+                            else -> "New Update Available"
+                        },
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold,
                         color = neu.textPrimary,
@@ -216,6 +279,30 @@ fun AppUpdateDialog(
                     }
                 }
 
+                // 3-Step Visual Update Workflow Stepper
+                UpdateWorkflowStepper(activeStep = if (downloadTriggered) 2 else 1)
+
+                // Optional Release Screenshot Preview Banner
+                if (config.screenshotUrl.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        border = BorderStroke(1.dp, VioletPrimary.copy(alpha = 0.25f)),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("app_update_screenshot_preview")
+                    ) {
+                        ResonanceArtwork(
+                            imageUrl = config.screenshotUrl,
+                            contentDescription = "Preview screenshot for Resonance v${config.latestVersionName}",
+                            shape = RoundedCornerShape(18.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(16f / 9f)
+                        )
+                    }
+                }
+
                 // Release Notes Panel
                 if (config.releaseNotes.isNotBlank()) {
                     Surface(
@@ -226,7 +313,7 @@ fun AppUpdateDialog(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(max = 180.dp)
+                                .heightIn(max = 160.dp)
                                 .verticalScroll(rememberScrollState())
                                 .padding(14.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -246,6 +333,135 @@ fun AppUpdateDialog(
                     }
                 }
 
+                // Guided Action Section (Step 1: Download -> Step 2: Open Downloads to Install)
+                AnimatedContent(
+                    targetState = downloadTriggered,
+                    label = "update_workflow_cta"
+                ) { started ->
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (!started) {
+                            Button(
+                                onClick = {
+                                    if (isPreview) {
+                                        downloadTriggered = true
+                                    } else if (openExternalUpdateUrl(context, config.downloadUrl)) {
+                                        downloadTriggered = true
+                                        onUpdateNow()
+                                    }
+                                },
+                                shape = RoundedCornerShape(16.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = VioletPrimary,
+                                    contentColor = Color.White
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(52.dp)
+                                    .testTag("app_update_download_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Download,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Download & Update Now",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+
+                            Text(
+                                text = "Opens your browser for a fast direct APK download. After it finishes, tap the notification or Open Downloads to install.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = neu.textSecondary,
+                                textAlign = TextAlign.Center
+                            )
+                        } else {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = EmeraldSuccess.copy(alpha = 0.14f),
+                                border = BorderStroke(1.dp, EmeraldSuccess.copy(alpha = 0.35f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.CheckCircle,
+                                        contentDescription = null,
+                                        tint = EmeraldSuccess,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Text(
+                                        text = "Download started in your browser. Once finished, tap Open Downloads below and select the Resonance APK to install.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = neu.textPrimary
+                                    )
+                                }
+                            }
+
+                            Button(
+                                onClick = { openSystemDownloads(context) },
+                                shape = RoundedCornerShape(16.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = EmeraldSuccess,
+                                    contentColor = Color.White
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(52.dp)
+                                    .testTag("app_update_open_downloads_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.FolderOpen,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Open Downloads to Install",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    if (!isPreview) {
+                                        openExternalUpdateUrl(context, config.downloadUrl)
+                                    }
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("app_update_redownload_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Refresh,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                    tint = VioletPrimary
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Re-open Download in Browser",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = VioletPrimary
+                                )
+                            }
+                        }
+                    }
+                }
+
                 // Auto-silence reassurance note
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -259,50 +475,11 @@ fun AppUpdateDialog(
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = "Once updated to v${config.latestVersionName}, this prompt will not appear again.",
+                        text = "Once updated to v${config.latestVersionName}, this pop-up will not appear again.",
                         style = MaterialTheme.typography.bodySmall,
                         color = neu.textSecondary
                     )
                 }
-
-                Spacer(modifier = Modifier.height(2.dp))
-
-                // Primary Action: Open direct download in browser
-                Button(
-                    onClick = {
-                        if (openExternalUpdateUrl(context, config.downloadUrl)) {
-                            onUpdateNow()
-                        }
-                    },
-                    shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = VioletPrimary,
-                        contentColor = Color.White
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(52.dp)
-                        .testTag("app_update_download_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Download & Update Now",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-
-                Text(
-                    text = "Downloads directly in your browser. Once finished, tap Open in your notification bar to install.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = neu.textSecondary,
-                    textAlign = TextAlign.Center
-                )
 
                 TextButton(
                     onClick = {
@@ -333,7 +510,7 @@ fun AppUpdateDialog(
                 }
 
                 // Admin bypass shortcut when a mandatory update is active
-                if (config.isMandatory && isAdmin) {
+                if (config.isMandatory && isAdmin && !isPreview) {
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = AmberWarning.copy(alpha = 0.14f),
@@ -386,7 +563,7 @@ fun AppUpdateDialog(
                     }
                 }
 
-                // Secondary controls: shown for optional updates and ALWAYS shown for admins
+                // Secondary controls: shown for optional updates, preview mode, and ALWAYS shown for admins
                 if (canDismiss) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -400,25 +577,113 @@ fun AppUpdateDialog(
                                 .height(48.dp)
                                 .testTag("app_update_later_button")
                         ) {
-                            Text("Later", style = MaterialTheme.typography.labelLarge)
-                        }
-                        TextButton(
-                            onClick = onSkipVersion,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("app_update_skip_button")
-                        ) {
                             Text(
-                                text = "Skip v${config.latestVersionName}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = neu.textSecondary
+                                text = if (isPreview) "Close Preview" else "Later",
+                                style = MaterialTheme.typography.labelLarge
                             )
+                        }
+                        if (!isPreview) {
+                            TextButton(
+                                onClick = onSkipVersion,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("app_update_skip_button")
+                            ) {
+                                Text(
+                                    text = "Skip v${config.latestVersionName}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = neu.textSecondary
+                                )
+                            }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun UpdateWorkflowStepper(activeStep: Int) {
+    val neu = LocalNeumorphicColors.current
+    val steps = listOf(
+        Triple(1, "Download", Icons.AutoMirrored.Filled.OpenInNew),
+        Triple(2, "Install APK", Icons.Filled.InstallMobile),
+        Triple(3, "Up to Date", Icons.Filled.Verified)
+    )
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("app_update_workflow_stepper")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            steps.forEach { (stepNum, label, icon) ->
+                val isCompleted = stepNum < activeStep
+                val isCurrent = stepNum == activeStep
+                val accent = when {
+                    isCompleted -> EmeraldSuccess
+                    isCurrent -> VioletPrimary
+                    else -> neu.textMuted
+                }
+                WorkflowStepNode(
+                    stepNumber = stepNum,
+                    label = label,
+                    icon = if (isCompleted) Icons.Filled.CheckCircle else icon,
+                    accent = accent,
+                    highlighted = isCurrent || isCompleted,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun WorkflowStepNode(
+    stepNumber: Int,
+    label: String,
+    icon: ImageVector,
+    accent: Color,
+    highlighted: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val neu = LocalNeumorphicColors.current
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(28.dp)
+                .clip(CircleShape)
+                .background(accent.copy(alpha = if (highlighted) 0.2f else 0.08f))
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = "Step $stepNumber: $label",
+                tint = accent,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+        Text(
+            text = "$stepNumber. $label",
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = if (highlighted) FontWeight.Bold else FontWeight.Medium,
+            color = if (highlighted) neu.textPrimary else neu.textSecondary,
+            textAlign = TextAlign.Center,
+            maxLines = 1
+        )
     }
 }

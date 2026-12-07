@@ -1,7 +1,6 @@
 package com.example.domain
 
 import androidx.compose.ui.unit.dp
-import com.example.data.remote.AuthRepository
 import com.example.domain.drive.DriveLinkParser
 import com.example.domain.lyrics.LyricsParser
 import com.example.domain.model.AppReleaseConfig
@@ -419,6 +418,40 @@ class DomainParsersUnitTest {
         assertNull(AppUpdateChecker.normalizeUpdateUrl("ftp://invalid.example.com/app.apk"))
         assertNull(AppUpdateChecker.normalizeUpdateUrl("http://insecure.example.com/app.apk"))
 
+        // Semantic versionName parity prevents repeat prompts even if remote versionCode was bumped ahead
+        assertEquals(
+            AppUpdateDecision.UpToDate,
+            AppUpdateChecker.evaluate(
+                config = releaseV3.copy(latestVersionCode = 99, latestVersionName = "1.6.2", isMandatory = true),
+                installedVersionCode = 9,
+                installedVersionName = "1.6.2",
+                ignoreDismissed = true
+            )
+        )
+        assertEquals(
+            AppUpdateDecision.UpToDate,
+            AppUpdateChecker.evaluate(
+                config = releaseV3.copy(latestVersionCode = 99, latestVersionName = "v1.6.2"),
+                installedVersionCode = 9,
+                installedVersionName = "1.7.0"
+            )
+        )
+        assertEquals(-1, AppUpdateChecker.compareVersionNames("1.6.1", "1.6.2"))
+        assertEquals(0, AppUpdateChecker.compareVersionNames("v1.6.2", "1.6.2"))
+        assertEquals(1, AppUpdateChecker.compareVersionNames("1.6.10", "1.6.2"))
+
+        // Screenshot URL preserved in UpdateAvailable decision
+        val withScreenshot = AppUpdateChecker.evaluate(
+            config = releaseV3.copy(screenshotUrl = "https://lh3.googleusercontent.com/d/1AbCdEfGhIjKlMnOpQrStUv=w1000"),
+            installedVersionCode = 2,
+            installedVersionName = "1.4.0"
+        )
+        assertTrue(withScreenshot is AppUpdateDecision.UpdateAvailable)
+        assertEquals(
+            "https://lh3.googleusercontent.com/d/1AbCdEfGhIjKlMnOpQrStUv=w1000",
+            (withScreenshot as AppUpdateDecision.UpdateAvailable).config.screenshotUrl
+        )
+
         // Google Drive links rewrite to drive.usercontent.google.com direct download URLs
         val expectedDirect =
             "https://drive.usercontent.google.com/download?id=1AbCdEfGhIjKlMnOpQrStUv&export=download&authuser=0&confirm=t"
@@ -434,16 +467,6 @@ class DomainParsersUnitTest {
             "https://play.google.com/store/apps/details?id=com.aistudio.originalmusic.krmvqt",
             AppUpdateChecker.resolveDirectDownloadUrl("https://play.google.com/store/apps/details?id=com.aistudio.originalmusic.krmvqt")
         )
-    }
-
-    @Test
-    fun bootstrapAdminEmails_recognizesAuthorizedAdminsAndRejectsOthers() {
-        assertTrue(AuthRepository.isBootstrapAdminEmail("echo.cloud76@gmail.com"))
-        assertTrue(AuthRepository.isBootstrapAdminEmail("ksp1983dkpm@gmail.com"))
-        assertTrue(AuthRepository.isBootstrapAdminEmail("  KSP1983DKPM@GMAIL.COM  "))
-        assertFalse(AuthRepository.isBootstrapAdminEmail("listener@gmail.com"))
-        assertFalse(AuthRepository.isBootstrapAdminEmail(""))
-        assertFalse(AuthRepository.isBootstrapAdminEmail(null))
     }
 }
 

@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -87,10 +88,13 @@ import com.example.ui.components.NeumorphicIconButton
 import com.example.ui.components.ResonanceArtwork
 import com.example.ui.components.ShimmerCatalogPlaceholder
 import com.example.ui.components.SongRowItem
+import com.example.domain.update.AppUpdateDecision
 import com.example.ui.theme.AmberWarning
+import com.example.ui.theme.CyanAccent
 import com.example.ui.theme.LocalNeumorphicColors
 import com.example.ui.theme.LocalReduceMotion
 import com.example.ui.theme.ObsidianBlack
+import com.example.ui.theme.VioletPrimary
 import com.example.ui.viewmodel.CatalogDashboardData
 import java.util.Calendar
 
@@ -117,7 +121,9 @@ fun HomeScreen(
     onOpenAdminDashboard: () -> Unit = {},
     listeningStats: UserListeningStats = UserListeningStats(),
     playlistsCount: Int = 0,
-    onOpenStreakSheet: () -> Unit = {}
+    onOpenStreakSheet: () -> Unit = {},
+    availableUpdate: AppUpdateDecision.UpdateAvailable? = null,
+    onOpenUpdatePopup: () -> Unit = {}
 ) {
     val neu = LocalNeumorphicColors.current
     val responsive = LocalResponsiveWindowInfo.current
@@ -256,6 +262,89 @@ fun HomeScreen(
                                     color = neu.accent
                                 )
                             }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (availableUpdate != null) {
+            item(key = "home_update_available_banner") {
+                val cfg = availableUpdate.config
+                val bannerAccent = if (cfg.isMandatory) AmberWarning else VioletPrimary
+                NeumorphicCard(
+                    onClick = onOpenUpdatePopup,
+                    cornerRadius = 20.dp,
+                    accentBorder = bannerAccent.copy(alpha = 0.55f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = horizPad)
+                        .testTag("home_update_available_banner")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(
+                                        bannerAccent.copy(alpha = if (neu.isDark) 0.22f else 0.12f),
+                                        CyanAccent.copy(alpha = if (neu.isDark) 0.12f else 0.06f)
+                                    )
+                                )
+                            )
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(bannerAccent.copy(alpha = 0.22f))
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.SystemUpdate,
+                                contentDescription = null,
+                                tint = bannerAccent,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = if (cfg.isMandatory) {
+                                    "Important Update: v${cfg.latestVersionName}"
+                                } else {
+                                    "Update Ready: v${cfg.latestVersionName}"
+                                },
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = neu.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "Tap to download & install Build ${cfg.latestVersionCode}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = neu.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = bannerAccent
+                        ) {
+                            Text(
+                                text = "Update",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
                         }
                     }
                 }

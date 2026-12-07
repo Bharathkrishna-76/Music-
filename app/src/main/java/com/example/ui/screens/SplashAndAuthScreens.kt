@@ -29,11 +29,18 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Lyrics
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -42,7 +49,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -306,8 +317,9 @@ fun OnboardingScreen(
 fun GoogleSignInScreen(
     isSigningIn: Boolean,
     authError: String?,
+    initialTermsAccepted: Boolean,
+    onTermsAcceptedChange: (Boolean) -> Unit,
     onSignInClick: (Activity) -> Unit,
-    onSkip: () -> Unit,
     onDismissError: () -> Unit
 ) {
     val context = LocalContext.current
@@ -315,6 +327,8 @@ fun GoogleSignInScreen(
     val responsive = LocalResponsiveWindowInfo.current
     val outerPadding = if (responsive.isShortHeight || responsive.isSmallWidth) 16.dp else 24.dp
     val logoSize = if (responsive.isShortHeight) 68.dp else 92.dp
+    var termsAccepted by rememberSaveable(initialTermsAccepted) { mutableStateOf(initialTermsAccepted) }
+    var showTermsDialog by remember { mutableStateOf(false) }
 
     Box(
         modifier = Modifier
@@ -380,17 +394,18 @@ fun GoogleSignInScreen(
             ) {
                 Column(
                     modifier = Modifier.padding(if (responsive.isSmallWidth) 16.dp else 24.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
-                        text = "Sign in or explore as guest",
+                        text = "Sign in with Google",
                         style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
                         color = neu.textPrimary,
                         textAlign = TextAlign.Center
                     )
                     Text(
-                        text = "Access published compositions and stream instantly. You can sign in with Google anytime from Profile.",
+                        text = "A verified Google account is required to stream original compositions, sync playlists, and track listening streaks.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = neu.textSecondary,
                         textAlign = TextAlign.Center
@@ -416,14 +431,85 @@ fun GoogleSignInScreen(
                         }
                     }
 
+                    // Mandatory Terms & Conditions Acceptance Card
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (termsAccepted) neu.accent.copy(alpha = 0.55f) else neu.borderHighlight
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable {
+                                val next = !termsAccepted
+                                termsAccepted = next
+                                onTermsAcceptedChange(next)
+                            }
+                            .testTag("terms_acceptance_row")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Checkbox(
+                                    checked = termsAccepted,
+                                    onCheckedChange = { checked ->
+                                        termsAccepted = checked
+                                        onTermsAcceptedChange(checked)
+                                    },
+                                    colors = CheckboxDefaults.colors(checkedColor = neu.accent),
+                                    modifier = Modifier.testTag("terms_accept_checkbox")
+                                )
+                                Text(
+                                    text = "I have read and accept the Terms & Conditions and Privacy Policy.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = neu.textPrimary,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 42.dp),
+                                horizontalArrangement = Arrangement.Start
+                            ) {
+                                TextButton(
+                                    onClick = { showTermsDialog = true },
+                                    modifier = Modifier.testTag("read_terms_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Description,
+                                        contentDescription = null,
+                                        tint = neu.accentCyan,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "Read Terms & Conditions",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = neu.accentCyan,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     NeumorphicButton(
                         onClick = {
                             val activity = context as? Activity
-                            if (activity != null) {
+                            if (activity != null && termsAccepted) {
+                                onTermsAcceptedChange(true)
                                 onSignInClick(activity)
                             }
                         },
-                        enabled = !isSigningIn,
+                        enabled = !isSigningIn && termsAccepted,
                         isAccent = true,
                         cornerRadius = 16.dp,
                         modifier = Modifier
@@ -438,28 +524,249 @@ fun GoogleSignInScreen(
                             )
                         } else {
                             Text(
-                                text = "Sign in with Google",
+                                text = "Accept & Sign in with Google",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
                     }
 
-                    NeumorphicButton(
-                        onClick = onSkip,
-                        isAccent = false,
-                        cornerRadius = 16.dp,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("skip_sign_in_button")
-                    ) {
+                    if (!termsAccepted) {
                         Text(
-                            text = "Skip for Now (Browse as Guest)",
-                            style = MaterialTheme.typography.labelLarge
+                            text = "Please accept the Terms & Conditions above to sign in and proceed.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = neu.textSecondary,
+                            textAlign = TextAlign.Center
                         )
                     }
                 }
             }
         }
     }
+
+    if (showTermsDialog) {
+        TermsAndConditionsDialog(
+            onDismiss = { showTermsDialog = false },
+            onAcceptAndClose = {
+                termsAccepted = true
+                onTermsAcceptedChange(true)
+                showTermsDialog = false
+            }
+        )
+    }
 }
+
+/**
+ * Mandatory Terms & Conditions gate shown to existing signed-in users who have not yet
+ * accepted the current Terms & Conditions.
+ */
+@Composable
+fun TermsAcceptanceGateScreen(
+    userEmail: String?,
+    onAcceptAndProceed: () -> Unit,
+    onSignOut: () -> Unit
+) {
+    val neu = LocalNeumorphicColors.current
+    val responsive = LocalResponsiveWindowInfo.current
+    var checked by rememberSaveable { mutableStateOf(false) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(ResonanceGradients.adaptiveBackdrop())
+            .statusBarsPadding()
+            .navigationBarsPadding()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 540.dp)
+                .align(Alignment.Center)
+                .padding(if (responsive.isSmallWidth) 16.dp else 24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(neu.accent.copy(alpha = 0.2f))
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.VerifiedUser,
+                        contentDescription = null,
+                        tint = neu.accent,
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Terms & Conditions",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = neu.textPrimary
+                    )
+                    if (!userEmail.isNullOrBlank()) {
+                        Text(
+                            text = "Signed in as $userEmail",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = neu.textSecondary
+                        )
+                    }
+                }
+            }
+
+            NeumorphicCard(
+                cornerRadius = 22.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    TermsAndConditionsBodyText()
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable { checked = !checked }
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Checkbox(
+                        checked = checked,
+                        onCheckedChange = { checked = it },
+                        colors = CheckboxDefaults.colors(checkedColor = neu.accent),
+                        modifier = Modifier.testTag("terms_gate_checkbox")
+                    )
+                    Text(
+                        text = "I accept the Resonance Terms & Conditions and Privacy Policy.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = neu.textPrimary,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            NeumorphicButton(
+                onClick = onAcceptAndProceed,
+                enabled = checked,
+                isAccent = true,
+                cornerRadius = 16.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("terms_gate_proceed_button")
+            ) {
+                Text(
+                    text = "Accept & Proceed",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+
+            TextButton(
+                onClick = onSignOut,
+                modifier = Modifier.align(Alignment.CenterHorizontally)
+            ) {
+                Text("Sign out & switch account", color = neu.textSecondary)
+            }
+        }
+    }
+}
+
+@Composable
+fun TermsAndConditionsDialog(
+    onDismiss: () -> Unit,
+    onAcceptAndClose: (() -> Unit)? = null
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "Terms & Conditions",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                TermsAndConditionsBodyText()
+            }
+        },
+        confirmButton = {
+            if (onAcceptAndClose != null) {
+                Button(
+                    onClick = onAcceptAndClose,
+                    modifier = Modifier.testTag("terms_dialog_accept_button")
+                ) {
+                    Text("Accept & Continue")
+                }
+            } else {
+                TextButton(onClick = onDismiss) {
+                    Text("Close")
+                }
+            }
+        },
+        dismissButton = {
+            if (onAcceptAndClose != null) {
+                TextButton(onClick = onDismiss) {
+                    Text("Close")
+                }
+            }
+        }
+    )
+}
+
+@Composable
+private fun TermsAndConditionsBodyText() {
+    val neu = LocalNeumorphicColors.current
+    val sections = listOf(
+        "1. Account & Google Sign-In" to
+            "Resonance requires an active Google account to access the music catalog, sync personal playlists, save favourites, and track listening streaks. Guest browsing is not permitted.",
+        "2. Original Music & Copyright" to
+            "All audio compositions, artwork, lyrics, and video songs streamed inside Resonance are original studio works for personal, non-commercial listening only. Re-uploading, redistributing, or commercial use without written creator consent is strictly prohibited.",
+        "3. Listening Data & Privacy" to
+            "We store your Google display name, email address, profile photo, playlists, listening history, and activity timestamps securely in Firebase so your library syncs across devices and studio administrators can monitor active users and catalog health.",
+        "4. Offline Downloads & Updates" to
+            "Offline tracks are encrypted or scoped for in-app playback only. App updates distributed through Resonance keep playback, security, and catalog compatibility up to date.",
+        "5. Responsible Use" to
+            "You agree not to attempt unauthorized scraping, reverse engineering, or bypassing access controls. Violating accounts may be removed by studio administrators."
+    )
+    sections.forEach { (heading, body) ->
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                text = heading,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = neu.textPrimary
+            )
+            Text(
+                text = body,
+                style = MaterialTheme.typography.bodySmall,
+                color = neu.textSecondary
+            )
+        }
+    }
+}
+

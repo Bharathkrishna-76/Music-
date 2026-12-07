@@ -72,6 +72,22 @@ data class GenreAnalyticsItem(
     val shareFraction: Float
 )
 
+data class AdminUserRecord(
+    val uid: String,
+    val displayName: String,
+    val email: String,
+    val photoUrl: String? = null,
+    val role: String = "USER",
+    val isActiveToday: Boolean = false,
+    val isActiveWeek: Boolean = false,
+    val lastActiveMs: Long = 0L,
+    val joinedAtMs: Long = 0L,
+    val totalListenMs: Long = 0L,
+    val todayListenMs: Long = 0L,
+    val totalSongsPlayed: Int = 0,
+    val currentStreak: Int = 0
+)
+
 data class AdminAnalyticsData(
     val todayWatchMs: Long = 0L,
     val weekWatchMs: Long = 0L,
@@ -89,6 +105,8 @@ data class AdminAnalyticsData(
     val trendingAllTime: List<TrendingSongMetric> = emptyList(),
     val recentActivity: List<PlayEvent> = emptyList(),
     val topListeners: List<UserListeningStats> = emptyList(),
+    val allUsers: List<AdminUserRecord> = emptyList(),
+    val activeUsersList: List<AdminUserRecord> = emptyList(),
     val genreBreakdown: List<GenreAnalyticsItem> = emptyList(),
     val publishedTracksCount: Int = 0,
     val draftTracksCount: Int = 0,
@@ -341,23 +359,87 @@ class AdminViewModel(
             eventsByDay[todayKey].orEmpty().forEach { if (it.userId.isNotBlank()) add(it.userId) }
             listeningStats.forEach { st ->
                 if (st.todayDate == todayKey || st.lastActiveDate == todayKey || st.activeDays.contains(todayKey)) {
-                    add(st.userId.ifBlank { st.id })
+                    val key = st.userId.ifBlank { st.id }
+                    if (key.isNotBlank()) add(key)
+                }
+            }
+            users.forEach { u ->
+                val updatedMs = u.updatedAt?.toDate()?.time ?: u.createdAt?.toDate()?.time ?: 0L
+                if (updatedMs > 0L && StreakAchievementEngine.dateKeyForMillis(updatedMs) == todayKey) {
+                    val key = u.uid.ifBlank { u.id }
+                    if (key.isNotBlank()) add(key)
                 }
             }
         }
 
         val activeWeekIds = buildSet {
+            addAll(activeTodayIds)
             playEvents.filter { resolveDayKey(it) in weekDayKeys }.forEach {
                 if (it.userId.isNotBlank()) add(it.userId)
             }
             listeningStats.forEach { st ->
                 if (st.activeDays.any { it in weekDayKeys } || st.lastActiveDate in weekDayKeys) {
-                    add(st.userId.ifBlank { st.id })
+                    val key = st.userId.ifBlank { st.id }
+                    if (key.isNotBlank()) add(key)
+                }
+            }
+            users.forEach { u ->
+                val updatedMs = u.updatedAt?.toDate()?.time ?: u.createdAt?.toDate()?.time ?: 0L
+                if (updatedMs > 0L && StreakAchievementEngine.dateKeyForMillis(updatedMs) in weekDayKeys) {
+                    val key = u.uid.ifBlank { u.id }
+                    if (key.isNotBlank()) add(key)
                 }
             }
         }
 
-        val registeredCount = maxOf(users.size, fallbackUserCount, listeningStats.size)
+        val statsByUid = listeningStats.associateBy { it.userId.ifBlank { it.id } }
+        val latestEventMsByUid = playEvents
+            .filter { it.userId.isNotBlank() }
+            .groupBy { it.userId }
+            .mapValues { (_, evs) -> evs.maxOfOrNull { it.playedAt?.toDate()?.time ?: 0L } ?: 0L }
+
+        val profilesByUid = users.associateBy { it.uid.ifBlank { it.id } }
+        val allKnownUids = (profilesByUid.keys + statsByUid.keys + latestEventMsByUid.keys)
+            .filter { it.isNotBlank() && !it.startsWith("guest") }
+
+        val allUsersDirectory = allKnownUids.map { uid ->
+            val profile = profilesByUid[uid]
+            val st = statsByUid[uid]
+            val latestEventMs = latestEventMsByUid[uid] ?: 0L
+            val profileUpdatedMs = profile?.updatedAt?.toDate()?.time ?: 0L
+            val profileCreatedMs = profile?.createdAt?.toDate()?.time ?: 0L
+            val statsUpdatedMs = st?.updatedAt?.toDate()?.time ?: 0L
+            val lastActiveMs = maxOf(latestEventMs, profileUpdatedMs, statsUpdatedMs, profileCreatedMs)
+            val isToday = uid in activeTodayIds
+            val isWeek = isToday || uid in activeWeekIds
+            val resolvedName = profile?.displayName?.takeIf { it.isNotBlank() }
+                ?: st?.displayName?.takeIf { it.isNotBlank() }
+                ?: profile?.email?.substringBefore("@")?.takeIf { it.isNotBlank() }
+                ?: "Resonance Listener"
+            AdminUserRecord(
+                uid = uid,
+                displayName = resolvedName,
+                email = profile?.email.orEmpty(),
+                photoUrl = profile?.photoUrl?.takeIf { it.isNotBlank() },
+                role = profile?.role?.ifBlank { "USER" } ?: "USER",
+                isActiveToday = isToday,
+                isActiveWeek = isWeek,
+                lastActiveMs = lastActiveMs,
+                joinedAtMs = profileCreatedMs,
+                totalListenMs = st?.totalListenMs ?: 0L,
+                todayListenMs = if (st != null) StreakAchievementEngine.effectiveTodayListenMs(st, todayKey) else 0L,
+                totalSongsPlayed = st?.totalSongsPlayed ?: 0,
+                currentStreak = if (st != null) StreakAchievementEngine.effectiveCurrentStreak(st, todayKey, yesterdayKey) else 0
+            )
+        }.sortedWith(
+            compareByDescending<AdminUserRecord> { it.isActiveToday }
+                .thenByDescending { it.isActiveWeek }
+                .thenByDescending { it.lastActiveMs }
+                .thenBy { it.displayName.lowercase() }
+        )
+
+        val activeUsersList = allUsersDirectory.filter { it.isActiveToday || it.isActiveWeek }
+        val registeredCount = maxOf(allUsersDirectory.size, users.size, fallbackUserCount)
 
         val effectiveStreaks = listeningStats.map {
             StreakAchievementEngine.effectiveCurrentStreak(it, todayKey, yesterdayKey)
@@ -486,6 +568,8 @@ class AdminViewModel(
             trendingAllTime = trendingAllTime,
             recentActivity = enrichedRecentActivity,
             topListeners = topListeners,
+            allUsers = allUsersDirectory,
+            activeUsersList = activeUsersList,
             genreBreakdown = genreBreakdown,
             publishedTracksCount = songs.count { it.isPublished },
             draftTracksCount = songs.count { !it.isPublished },
@@ -1390,6 +1474,7 @@ class AdminViewModel(
         releaseNotes: String,
         isMandatory: Boolean,
         isActive: Boolean,
+        screenshotUrl: String = "",
         onSaved: () -> Unit = {}
     ) {
         if (latestVersionCode < 1) {
@@ -1398,13 +1483,24 @@ class AdminViewModel(
         }
         val cleanName = latestVersionName.trim()
         if (cleanName.isBlank()) {
-            _statusMessage.value = "Version name is required (e.g. 1.5.0)."
+            _statusMessage.value = "Version name is required (e.g. 1.6.2)."
             return
         }
         val normalizedUrl = AppUpdateChecker.resolveDirectDownloadUrl(downloadUrl)
         if (isActive && normalizedUrl == null) {
-            _statusMessage.value = "Enter a valid https:// update link (Drive, Play Store, or release URL)."
+            _statusMessage.value = "Enter a valid https:// update link (Drive, GitHub Release, or Store URL)."
             return
+        }
+        val rawScreenshot = screenshotUrl.trim()
+        val normalizedScreenshot = if (rawScreenshot.isBlank()) {
+            ""
+        } else {
+            val resolved = DriveLinkParser.normalizeImageUrl(rawScreenshot)
+            if (resolved == null || (!resolved.startsWith("https://") && !resolved.startsWith("http://"))) {
+                _statusMessage.value = "Screenshot link must be a valid https:// image or Google Drive URL."
+                return
+            }
+            resolved.take(1000)
         }
 
         val config = AppReleaseConfig(
@@ -1412,6 +1508,7 @@ class AdminViewModel(
             latestVersionCode = latestVersionCode,
             latestVersionName = cleanName.take(40),
             downloadUrl = normalizedUrl ?: downloadUrl.trim().take(1000),
+            screenshotUrl = normalizedScreenshot,
             releaseNotes = releaseNotes.trim().take(2000),
             isMandatory = isMandatory,
             isActive = isActive

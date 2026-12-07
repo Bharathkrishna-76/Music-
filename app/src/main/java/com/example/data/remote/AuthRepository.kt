@@ -24,6 +24,8 @@ import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
@@ -67,47 +69,75 @@ class AuthRepository(
             }
 
     /**
-     * Checks trusted backend authorization signals:
-     * 1. Firebase Custom Claim (`admin == true`) on the verified ID token
-     * 2. Verified creator owner email match (`BOOTSTRAP_ADMIN_EMAIL`)
-     * Note: Security rules independently enforce all server-side admin boundaries.
+     * Verifies admin authorization strictly via server-side signals (zero hardcoded emails in APK):
+     * 1. Firebase Auth server-issued Custom Claim (`admin == true`) on the verified ID token
+     * 2. Server-evaluated Firestore security rule probe on `/admins/{uid}` (`allow get: if isAdmin() && request.auth.uid == uid`)
      */
     suspend fun resolveIsTrustedAdmin(user: FirebaseUser): Boolean {
-        val email = user.email ?: return false
         val tokenResult = try {
             user.getIdToken(false).await()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w(TAG, "Unable to inspect ID token claims: ${e.message}")
+            Log.w(TAG, "Unable to inspect ID token claims")
             null
         }
-        val hasAdminClaim = tokenResult?.claims?.get("admin") == true
-        val isEmailVerified = user.isEmailVerified || tokenResult?.claims?.get("email_verified") == true
-        val isBootstrapAdmin = isBootstrapAdminEmail(email) && isEmailVerified
-        return hasAdminClaim || isBootstrapAdmin
+        if (tokenResult?.claims?.get("admin") == true) {
+            return true
+        }
+        return try {
+            db.collection("admins").document(user.uid).get(Source.SERVER).await()
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: FirebaseFirestoreException) {
+            if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                false
+            } else {
+                // Offline fallback to cached server result if network is temporarily unavailable
+                try {
+                    db.collection("admins").document(user.uid).get(Source.CACHE).await()
+                    true
+                } catch (_: Exception) {
+                    false
+                }
+            }
+        } catch (_: Exception) {
+            false
+        }
     }
 
     suspend fun ensureUserProfile(user: FirebaseUser): UserProfile {
         val docRef = db.collection("users").document(user.uid)
         try {
+            val displayName = (user.displayName?.takeIf { it.isNotBlank() }
+                ?: user.email?.substringBefore("@")
+                ?: "Listener").take(100)
+            val photoUrl = user.photoUrl?.toString()?.takeIf { it.isNotBlank() }
             val existing = docRef.get().await()
             if (existing.exists()) {
                 val parsed = existing.toObject(
                     UserProfile::class.java,
                     DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                 )
+                // Touch updatedAt (and sync Google name/avatar) on active launch so Admin Studio
+                // accurately lists active users without loosening security rules.
+                val heartbeatUpdates = buildMap<String, Any> {
+                    put("displayName", parsed?.displayName?.takeIf { it.isNotBlank() } ?: displayName)
+                    if (!photoUrl.isNullOrBlank()) {
+                        put("photoUrl", photoUrl)
+                    }
+                    put("updatedAt", FieldValue.serverTimestamp())
+                }
+                runCatching { docRef.update(heartbeatUpdates).await() }
                 if (parsed != null) return parsed
             }
-            val displayName = (user.displayName?.takeIf { it.isNotBlank() }
-                ?: user.email?.substringBefore("@")
-                ?: "Listener").take(100)
             val email = (user.email?.takeIf { it.isNotBlank() } ?: "listener@resonance.app").take(200)
             val payload = buildMap<String, Any> {
                 put("uid", user.uid)
                 put("displayName", displayName)
                 put("email", email)
-                user.photoUrl?.toString()?.takeIf { it.isNotBlank() }?.let { put("photoUrl", it) }
+                photoUrl?.let { put("photoUrl", it) }
                 put("role", UserRole.USER.raw)
                 put("notificationsEnabled", true)
                 put("preferredAudioQuality", AudioQuality.HIGH.raw)
@@ -227,15 +257,5 @@ class AuthRepository(
 
     companion object {
         private const val TAG = "AuthRepository"
-        const val BOOTSTRAP_ADMIN_EMAIL = "echo.cloud76@gmail.com"
-        val BOOTSTRAP_ADMIN_EMAILS = setOf(
-            BOOTSTRAP_ADMIN_EMAIL,
-            "ksp1983dkpm@gmail.com"
-        )
-
-        fun isBootstrapAdminEmail(email: String?): Boolean {
-            val clean = email?.trim()?.takeIf { it.isNotEmpty() } ?: return false
-            return BOOTSTRAP_ADMIN_EMAILS.any { it.equals(clean, ignoreCase = true) }
-        }
     }
 }

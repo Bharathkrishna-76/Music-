@@ -758,6 +758,7 @@ class MusicCatalogRepository(
                 "latestVersionCode" to config.latestVersionCode.coerceIn(1, 1_000_000),
                 "latestVersionName" to config.latestVersionName.trim().take(40),
                 "downloadUrl" to config.downloadUrl.trim().take(1000),
+                "screenshotUrl" to config.screenshotUrl.trim().take(1000),
                 "releaseNotes" to config.releaseNotes.trim().take(2000),
                 "isMandatory" to config.isMandatory,
                 "isActive" to config.isActive,

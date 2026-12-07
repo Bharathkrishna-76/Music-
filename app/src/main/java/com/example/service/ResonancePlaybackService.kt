@@ -53,10 +53,14 @@ class ResonancePlaybackService : MediaSessionService() {
 
         val authTokenInterceptor = Interceptor { chain ->
             val original = chain.request()
-            val host = original.url.host.lowercase()
-            val isPublicDriveTest = host.endsWith("drive.google.com") || host.endsWith("googleusercontent.com")
+            val url = original.url
+            val host = url.host.lowercase()
+            val isPublicDriveHost = host.endsWith("drive.google.com") || host.endsWith("googleusercontent.com")
+            val isSecureBackendStream = url.isHttps &&
+                !isPublicDriveHost &&
+                url.encodedPath.startsWith("/api/stream/")
             val builder = original.newBuilder()
-            if (!isPublicDriveTest) {
+            if (isSecureBackendStream) {
                 val token = runCatching {
                     runBlocking { Firebase.auth.currentUser?.getIdToken(false)?.await()?.token }
                 }.getOrNull()

@@ -15,5 +15,12 @@
 .cxx
 local.properties
 .env
+backend/.env
 debug.keystore
+*.jks
+*.p12
+*.pem
+*service-account*.json
+*credentials*.json
 *-debug.log
+

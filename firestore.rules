@@ -227,6 +227,7 @@ service cloud.firestore {
       return data.latestVersionCode is int && data.latestVersionCode >= 1 && data.latestVersionCode <= 1000000 &&
              data.latestVersionName is string && data.latestVersionName.size() >= 1 && data.latestVersionName.size() <= 40 &&
              isSafeUrl(data.downloadUrl) &&
+             (!('screenshotUrl' in data) || isSafeUrl(data.screenshotUrl)) &&
              data.releaseNotes is string && data.releaseNotes.size() <= 2000 &&
              data.isMandatory is bool &&
              data.isActive is bool &&
@@ -235,9 +236,12 @@ service cloud.firestore {
 
     // --- COLLECTIONS ---
 
-    // Trusted Admin Registry: Server/Admin SDK managed only
+    // Trusted Admin Registry: Server/Admin SDK managed only.
+    // Self-get returns success only when server-side isAdmin() evaluates to true, allowing the
+    // Android client to verify admin status without hardcoding any admin emails in the APK.
     match /admins/{uid} {
-      allow read, write: if false;
+      allow get: if isAdmin() && request.auth.uid == uid;
+      allow list, write: if false;
     }
 
     // User Profiles: Isolated to owner + admins; role cannot be escalated by client
@@ -528,7 +532,7 @@ service cloud.firestore {
       allow create, update: if isAdmin() &&
                                configId == 'release' &&
                                incoming().keys().hasAll(['latestVersionCode', 'latestVersionName', 'downloadUrl', 'releaseNotes', 'isMandatory', 'isActive', 'updatedAt']) &&
-                               incoming().keys().hasOnly(['latestVersionCode', 'latestVersionName', 'downloadUrl', 'releaseNotes', 'isMandatory', 'isActive', 'updatedAt']) &&
+                               incoming().keys().hasOnly(['latestVersionCode', 'latestVersionName', 'downloadUrl', 'screenshotUrl', 'releaseNotes', 'isMandatory', 'isActive', 'updatedAt']) &&
                                isValidAppReleaseConfig(incoming());
 
       allow delete: if isAdmin() && configId == 'release';

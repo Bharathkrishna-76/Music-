@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
@@ -67,7 +68,12 @@ class AuthViewModel(
 
     fun finishSplashAndAttemptAutoSignIn(context: Context) {
         viewModelScope.launch {
-            runCatching { authRepository.attemptSilentAutoSignIn(context) }
+            val accepted = runCatching {
+                preferencesDataStore.settingsFlow.first().termsAccepted
+            }.getOrDefault(false)
+            if (accepted) {
+                runCatching { authRepository.attemptSilentAutoSignIn(context) }
+            }
             kotlinx.coroutines.delay(1400L)
             _uiState.value = _uiState.value.copy(isSplashVisible = false)
         }
@@ -79,9 +85,9 @@ class AuthViewModel(
         }
     }
 
-    fun skipAuth() {
+    fun acceptTerms() {
         viewModelScope.launch {
-            preferencesDataStore.setSkipAuthRequested(true)
+            preferencesDataStore.setTermsAccepted(true)
         }
     }
 
@@ -91,8 +97,9 @@ class AuthViewModel(
         viewModelScope.launch {
             val result = authRepository.signInWithGoogleInteractive(activity)
             result.onSuccess { user ->
-                runCatching { authRepository.ensureUserProfile(user) }
+                preferencesDataStore.setTermsAccepted(true)
                 preferencesDataStore.setSkipAuthRequested(false)
+                runCatching { authRepository.ensureUserProfile(user) }
                 val admin = authRepository.resolveIsTrustedAdmin(user)
                 _uiState.value = _uiState.value.copy(
                     isSigningIn = false,

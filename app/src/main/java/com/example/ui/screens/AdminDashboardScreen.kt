@@ -177,6 +177,8 @@ fun AdminDashboardScreen(
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var searchQuery by remember { mutableStateOf("") }
+    var selectedUserFilter by remember { mutableStateOf(AdminUserFilter.ALL) }
+    var userSearchQuery by remember { mutableStateOf("") }
 
     var showSongSheet by remember { mutableStateOf(false) }
     var showBatchSheet by remember { mutableStateOf(false) }
@@ -251,7 +253,7 @@ fun AdminDashboardScreen(
 
                 Spacer(modifier = Modifier.width(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (selectedTab == 0) {
+                    if (selectedTab == 0 || selectedTab == 1) {
                         NeumorphicIconButton(
                             onClick = { adminViewModel.refreshUserCount() },
                             size = if (responsive.isSmallWidth) 36.dp else 40.dp,
@@ -259,12 +261,12 @@ fun AdminDashboardScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Refresh,
-                                contentDescription = "Refresh analytics",
+                                contentDescription = "Refresh analytics & users",
                                 tint = neu.accent,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
-                    } else if (selectedTab == 1) {
+                    } else if (selectedTab == 2) {
                         NeumorphicButton(
                             onClick = {
                                 adminViewModel.resetUploadStates()
@@ -279,7 +281,7 @@ fun AdminDashboardScreen(
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("Group", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, maxLines = 1)
                         }
-                    } else if (selectedTab == 2) {
+                    } else if (selectedTab == 3) {
                         NeumorphicButton(
                             onClick = {
                                 editingVideoPlaylist = null
@@ -296,24 +298,24 @@ fun AdminDashboardScreen(
                         }
                     }
 
-                    if (selectedTab != 6) {
+                    if (selectedTab != 1 && selectedTab != 7) {
                         NeumorphicButton(
                             onClick = {
                                 adminViewModel.resetUploadStates()
                                 when (selectedTab) {
-                                    0, 1 -> {
+                                    0, 2 -> {
                                         editingSong = null
                                         showSongSheet = true
                                     }
-                                    2 -> {
+                                    3 -> {
                                         editingVideo = null
                                         showVideoSheet = true
                                     }
-                                    3 -> {
+                                    4 -> {
                                         editingAlbum = null
                                         showAlbumSheet = true
                                     }
-                                    4 -> {
+                                    5 -> {
                                         editingArtist = null
                                         showArtistSheet = true
                                     }
@@ -332,10 +334,10 @@ fun AdminDashboardScreen(
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 text = when (selectedTab) {
-                                    0, 1 -> "Track"
-                                    2 -> "Video"
-                                    3 -> "Album"
-                                    4 -> "Artist"
+                                    0, 2 -> "Track"
+                                    3 -> "Video"
+                                    4 -> "Album"
+                                    5 -> "Artist"
                                     else -> "Playlist"
                                 },
                                 style = MaterialTheme.typography.labelMedium,
@@ -400,10 +402,11 @@ fun AdminDashboardScreen(
                 val data = adminState.data
                 val stats = data.stats
 
-                // Scrollable Studio Tabs (Analytics + Catalog Management)
+                // Scrollable Studio Tabs (Analytics + Users + Catalog Management)
                 item {
                     val tabItems = listOf(
                         Triple("Analytics", null, Icons.Filled.BarChart),
+                        Triple("Users", data.analytics.totalRegisteredUsers, Icons.Filled.Group),
                         Triple("Tracks", data.songs.size, Icons.Filled.LibraryMusic),
                         Triple("Videos", data.videoSongs.size, Icons.Filled.OndemandVideo),
                         Triple("Albums", data.albums.size, Icons.Filled.Album),
@@ -436,8 +439,8 @@ fun AdminDashboardScreen(
                     }
                 }
 
-                // Compact KPI Strip + Search Bar on Catalog Management tabs (1..5)
-                if (selectedTab in 1..5) {
+                // Compact KPI Strip + Search Bar on Catalog Management tabs (2..6)
+                if (selectedTab in 2..6) {
                     item {
                         LazyRow(
                             contentPadding = PaddingValues(horizontal = horizontalPad),
@@ -502,10 +505,10 @@ fun AdminDashboardScreen(
                             placeholder = {
                                 Text(
                                     text = when (selectedTab) {
-                                        1 -> "Search tracks by title, artist, genre or language..."
-                                        2 -> "Search YouTube video songs & video playlists..."
-                                        3 -> "Search albums..."
-                                        4 -> "Search artists..."
+                                        2 -> "Search tracks by title, artist, genre or language..."
+                                        3 -> "Search YouTube video songs & video playlists..."
+                                        4 -> "Search albums..."
+                                        5 -> "Search artists..."
                                         else -> "Search playlists..."
                                     },
                                     maxLines = 1,
@@ -536,11 +539,25 @@ fun AdminDashboardScreen(
                     0 -> {
                         adminAnalyticsContent(
                             analytics = data.analytics,
-                            onPreviewSong = onPreviewSong
+                            onPreviewSong = onPreviewSong,
+                            onOpenUsersTab = { filter ->
+                                selectedUserFilter = filter
+                                selectedTab = 1
+                            }
                         )
                     }
 
                     1 -> {
+                        adminUsersTabContent(
+                            analytics = data.analytics,
+                            selectedFilter = selectedUserFilter,
+                            onFilterChange = { selectedUserFilter = it },
+                            searchQuery = userSearchQuery,
+                            onSearchQueryChange = { userSearchQuery = it }
+                        )
+                    }
+
+                    2 -> {
                         val filteredSongs = data.songs.filter {
                             searchQuery.isBlank() ||
                                 it.title.contains(searchQuery, ignoreCase = true) ||
@@ -575,7 +592,7 @@ fun AdminDashboardScreen(
                         }
                     }
 
-                    2 -> {
+                    3 -> {
                         if (data.videoPlaylists.isNotEmpty()) {
                             item {
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -639,7 +656,7 @@ fun AdminDashboardScreen(
                         }
                     }
 
-                    3 -> {
+                    4 -> {
                         val filteredAlbums = data.albums.filter {
                             searchQuery.isBlank() ||
                                 it.title.contains(searchQuery, ignoreCase = true) ||
@@ -668,7 +685,7 @@ fun AdminDashboardScreen(
                         }
                     }
 
-                    4 -> {
+                    5 -> {
                         val filteredArtists = data.artists.filter {
                             searchQuery.isBlank() ||
                                 it.name.contains(searchQuery, ignoreCase = true) ||
@@ -697,7 +714,7 @@ fun AdminDashboardScreen(
                         }
                     }
 
-                    5 -> {
+                    6 -> {
                         val filteredPlaylists = data.featuredPlaylists.filter {
                             searchQuery.isBlank() ||
                                 it.name.contains(searchQuery, ignoreCase = true)
@@ -725,11 +742,12 @@ fun AdminDashboardScreen(
                         }
                     }
 
-                    6 -> {
+                    7 -> {
                         item(key = "admin_app_updates_tab") {
                             AdminAppUpdatesTabContent(
                                 currentRelease = appReleaseConfig,
                                 apkUploadState = apkUploadState,
+                                screenshotUploadState = coverUploadState,
                                 isSaving = isSaving,
                                 onUploadApkToDrive = { apkUri, onUploaded ->
                                     adminViewModel.uploadApkReleaseToDrive(
@@ -739,14 +757,24 @@ fun AdminDashboardScreen(
                                         onUploaded(result)
                                     }
                                 },
-                                onSaveRelease = { code, name, url, notes, mandatory, active ->
+                                onUploadScreenshotToDrive = { imageUri, onUploaded ->
+                                    adminViewModel.uploadCoverImageToDrive(
+                                        context = context,
+                                        imageUri = imageUri,
+                                        labelPrefix = "release_screenshot"
+                                    ) { result ->
+                                        onUploaded(result.publicImageUrl)
+                                    }
+                                },
+                                onSaveRelease = { code, name, url, screenshotUrl, notes, mandatory, active ->
                                     adminViewModel.saveAppReleaseConfig(
                                         latestVersionCode = code,
                                         latestVersionName = name,
                                         downloadUrl = url,
                                         releaseNotes = notes,
                                         isMandatory = mandatory,
-                                        isActive = active
+                                        isActive = active,
+                                        screenshotUrl = screenshotUrl
                                     )
                                 }
                             )

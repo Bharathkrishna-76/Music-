@@ -112,8 +112,10 @@ class OfflineDownloadManager(
 
             try {
                 var currentExistingBytes = existingBytes
-                val requestBuilder = Request.Builder().url(resolution.uri.toString())
-                if (resolution.requiresAuthHeader) {
+                val resolvedUrl = resolution.uri.toString()
+                val isSecureHttps = resolvedUrl.startsWith("https://", ignoreCase = true)
+                val requestBuilder = Request.Builder().url(resolvedUrl)
+                if (resolution.requiresAuthHeader && isSecureHttps) {
                     val token = authRepository.getFreshIdToken()
                     if (!token.isNullOrBlank()) {
                         requestBuilder.header("Authorization", "Bearer $token")
@@ -129,8 +131,8 @@ class OfflineDownloadManager(
                     activeResponse.close()
                     runCatching { targetFile.delete() }
                     currentExistingBytes = 0L
-                    val freshBuilder = Request.Builder().url(resolution.uri.toString())
-                    if (resolution.requiresAuthHeader) {
+                    val freshBuilder = Request.Builder().url(resolvedUrl)
+                    if (resolution.requiresAuthHeader && isSecureHttps) {
                         val token = authRepository.getFreshIdToken()
                         if (!token.isNullOrBlank()) {
                             freshBuilder.header("Authorization", "Bearer $token")

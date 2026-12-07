@@ -183,6 +183,22 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "displayName", "currentStreak", "longestStreak", "lastActiveDate", "totalListenMs", "todayListenMs", "todayDate", "totalSongsPlayed", "activeDays", "unlockedBadges", "updatedAt"]
+    },
+    "AppReleaseConfig": {
+      "title": "AppReleaseConfig",
+      "description": "Published Android app release configuration powering the Home Screen update pop-up.",
+      "type": "object",
+      "properties": {
+        "latestVersionCode": { "type": "integer" },
+        "latestVersionName": { "type": "string" },
+        "downloadUrl": { "type": "string" },
+        "screenshotUrl": { "type": "string", "description": "Optional release preview screenshot URL" },
+        "releaseNotes": { "type": "string" },
+        "isMandatory": { "type": "boolean" },
+        "isActive": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["latestVersionCode", "latestVersionName", "downloadUrl", "releaseNotes", "isMandatory", "isActive", "updatedAt"]
     }
   },
   "firestore": {
@@ -229,6 +245,10 @@
     "/listeningStats/{userId}": {
       "schema": { "$ref": "#/entities/ListeningStats" },
       "description": "Per-user daily listening streak, watch time, and unlocked achievements."
+    },
+    "/appConfig/release": {
+      "schema": { "$ref": "#/entities/AppReleaseConfig" },
+      "description": "Admin-managed app release version, download URL, release notes, and preview screenshot."
     }
   }
 }

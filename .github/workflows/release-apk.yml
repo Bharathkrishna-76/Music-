@@ -1,0 +1,128 @@
+name: Build & Release Resonance APK
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Release tag (e.g. v1.6.2)'
+        required: true
+        default: 'v1.6.2'
+      release_notes:
+        description: 'What is new in this release'
+        required: false
+        default: '• Version & screenshot options for Home Screen updates\n• Guaranteed no repeat prompt once updated'
+      screenshot_url:
+        description: 'Optional HTTPS screenshot preview URL for the Home Screen update pop-up'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+          cache: 'gradle'
+
+      - name: Restore signing keystore and Firebase google-services.json
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | tr -d '\n\r ' | base64 -d > debug.keystore
+          elif [ -f debug.keystore.base64 ] && [ ! -f debug.keystore ]; then
+            base64 -d debug.keystore.base64 > debug.keystore
+          fi
+
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s\n' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+          fi
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run unit tests
+        run: ./gradlew :app:testDebugUnitTest --tests "com.example.domain.DomainParsersUnitTest"
+
+      - name: Build production APK
+        run: ./gradlew :app:assembleProduction
+
+      - name: Prepare, verify APK, and generate release.json
+        id: apk_meta
+        env:
+          TAG_NAME: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
+          RELEASE_NOTES: ${{ inputs.release_notes || 'Latest Resonance Android release.' }}
+          SCREENSHOT_URL: ${{ inputs.screenshot_url || '' }}
+        run: |
+          APK_SRC="app/build/outputs/apk/production/app-production.apk"
+          cp "$APK_SRC" ./resonance-release.apk
+          mkdir -p public
+          cp "$APK_SRC" ./public/resonance-release.apk
+
+          BUILD_TOOLS_DIR=$(ls -d "$ANDROID_HOME/build-tools"/* | sort -V | tail -n 1)
+          "$BUILD_TOOLS_DIR/apksigner" verify --print-certs ./resonance-release.apk
+
+          BADGING=$("$BUILD_TOOLS_DIR/aapt2" dump badging ./resonance-release.apk | head -n 1)
+          VERSION_CODE=$(echo "$BADGING" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p")
+          VERSION_NAME=$(echo "$BADGING" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")
+          DOWNLOAD_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG_NAME}/resonance-release.apk"
+
+          python3 - "$VERSION_CODE" "$VERSION_NAME" "$DOWNLOAD_URL" "$SCREENSHOT_URL" "$RELEASE_NOTES" <<'PY'
+          import json, sys
+          payload = {
+              "latestVersionCode": int(sys.argv[1]),
+              "latestVersionName": sys.argv[2],
+              "downloadUrl": sys.argv[3],
+              "screenshotUrl": sys.argv[4],
+              "releaseNotes": sys.argv[5],
+              "isMandatory": False,
+              "isActive": True,
+          }
+          with open("release.json", "w", encoding="utf-8") as f:
+              json.dump(payload, f, indent=2)
+              f.write("\n")
+          PY
+
+          echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+          echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "download_url=$DOWNLOAD_URL" >> "$GITHUB_OUTPUT"
+          echo "Built Resonance v${VERSION_NAME} (Build ${VERSION_CODE})"
+
+      - name: Upload APK and release.json build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: resonance-release-apk
+          path: |
+            ./resonance-release.apk
+            ./release.json
+          retention-days: 30
+
+      - name: Publish GitHub Release with direct APK download
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
+          name: Resonance v${{ steps.apk_meta.outputs.version_name }} (Build ${{ steps.apk_meta.outputs.version_code }})
+          body: |
+            ### Resonance v${{ steps.apk_meta.outputs.version_name }} (Build ${{ steps.apk_meta.outputs.version_code }})
+            ${{ inputs.release_notes || 'Latest Resonance Android release.' }}
+
+            **Admin Studio Direct Download URL:**
+            `${{ steps.apk_meta.outputs.download_url }}`
+
+            Paste the URL above into **Creator Studio → App Update** (with optional preview screenshot) to push the Home Screen update pop-up to all listeners.
+          files: |
+            ./resonance-release.apk
+            ./release.json
