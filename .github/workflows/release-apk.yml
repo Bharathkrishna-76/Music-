@@ -13,7 +13,7 @@ on:
       release_notes:
         description: 'What is new in this release'
         required: false
-        default: '• Version & screenshot options for Home Screen updates\n• Server-side credential protection & guaranteed no repeat prompt'
+        default: '• 10 live Now Playing background animations with live backdrop picker\n• Home Screen update pop-up with version & screenshot preview'
       screenshot_url:
         description: 'Optional HTTPS screenshot preview URL for the Home Screen update pop-up'
         required: false
@@ -44,27 +44,40 @@ jobs:
 
       - name: Restore signing keystore and Firebase google-services.json
         env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_BASE64 || secrets.DEBUG_KEYSTORE_BASE64 || secrets.ANDROID_KEYSTORE_BASE64 || secrets.KEYSTORE || vars.KEYSTORE_BASE64 }}
+          GOOGLE_SERVICES_RAW: ${{ secrets.GOOGLE_SERVICES_JSON || secrets.GOOGLE_SERVICES_JSON_BASE64 || secrets.GOOGLE_SERVICES }}
         run: |
           set +x
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            printf '%s' "$KEYSTORE_BASE64" | tr -d '\n\r ' | base64 -d > debug.keystore
+          if [ -n "$KEYSTORE_B64" ]; then
+            printf '%s' "$KEYSTORE_B64" | tr -d '\n\r\t "`' | base64 -d > debug.keystore
           elif [ -f debug.keystore.base64 ] && [ ! -f debug.keystore ]; then
-            base64 -d debug.keystore.base64 > debug.keystore
+            tr -d '\n\r\t ' < debug.keystore.base64 | base64 -d > debug.keystore
           fi
 
           if [ ! -s debug.keystore ]; then
-            echo "::error::Missing signing keystore. Add KEYSTORE_BASE64 to GitHub repository secrets."
+            echo "::error::Missing signing keystore. Add KEYSTORE_BASE64 under GitHub -> Settings -> Secrets and variables -> Actions -> Repository secrets (NOT Environment secrets), then start a NEW workflow run."
             exit 1
           fi
 
-          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
-            printf '%s\n' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+          if ! keytool -list -keystore debug.keystore -storepass android >/dev/null 2>&1; then
+            echo "::error::KEYSTORE_BASE64 decoded to an invalid keystore. Re-copy the single-line base64 string without extra text or spaces."
+            exit 1
+          fi
+
+          if [ -n "$GOOGLE_SERVICES_RAW" ]; then
+            TRIMMED_GS=$(printf '%s' "$GOOGLE_SERVICES_RAW" | sed 's/^[[:space:]]*//')
+            case "$TRIMMED_GS" in
+              \{*)
+                printf '%s\n' "$GOOGLE_SERVICES_RAW" > app/google-services.json
+                ;;
+              *)
+                printf '%s' "$GOOGLE_SERVICES_RAW" | tr -d '\n\r\t "`' | base64 -d > app/google-services.json
+                ;;
+            esac
           fi
 
           if [ ! -s app/google-services.json ]; then
-            echo "::error::Missing app/google-services.json. Add GOOGLE_SERVICES_JSON to GitHub repository secrets."
+            echo "::error::Missing app/google-services.json. Add GOOGLE_SERVICES_JSON under GitHub Repository secrets."
             exit 1
           fi
 
@@ -77,27 +90,24 @@ jobs:
       - name: Build production APK
         run: ./gradlew :app:assembleProduction
 
-      - name: Prepare, verify APK, and generate release.json
+      - name: Verify APK metadata (APK-only release, no JSON asset)
         id: apk_meta
         env:
           TAG_NAME: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
-          RELEASE_NOTES: ${{ inputs.release_notes || 'Latest Resonance Android release.' }}
-          SCREENSHOT_URL: ${{ inputs.screenshot_url || '' }}
+          TARGET_REPO: ${{ secrets.PUBLIC_RELEASE_REPO || github.repository }}
         run: |
           APK_SRC="app/build/outputs/apk/production/app-production.apk"
           cp "$APK_SRC" ./resonance-release.apk
-          mkdir -p public
-          cp "$APK_SRC" ./public/resonance-release.apk
 
           BUILD_TOOLS_DIR=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
-          "$BUILD_TOOLS_DIR/apksigner" verify --print-certs ./resonance-release.apk
+          "$BUILD_TOOLS_DIR/apksigner" verify ./resonance-release.apk
 
           BADGING_OUTPUT=$("$BUILD_TOOLS_DIR/aapt2" dump badging ./resonance-release.apk)
 
-          python3 - "$BADGING_OUTPUT" "$GITHUB_REPOSITORY" "$TAG_NAME" "$SCREENSHOT_URL" "$RELEASE_NOTES" "$GITHUB_OUTPUT" <<'PY'
-          import json, re, sys
+          python3 - "$BADGING_OUTPUT" "$TARGET_REPO" "$TAG_NAME" "$GITHUB_OUTPUT" <<'PY'
+          import re, sys
 
-          badging, repo, tag, screenshot_url, release_notes, gh_output = sys.argv[1:7]
+          badging, target_repo, tag, gh_output = sys.argv[1:5]
           code_match = re.search(r"versionCode='([0-9]+)'", badging)
           name_match = re.search(r"versionName='([^']+)'", badging)
           if not code_match or not name_match:
@@ -105,51 +115,37 @@ jobs:
 
           version_code = int(code_match.group(1))
           version_name = name_match.group(1)
-          download_url = f"https://github.com/{repo}/releases/download/{tag}/resonance-release.apk"
-
-          payload = {
-              "latestVersionCode": version_code,
-              "latestVersionName": version_name,
-              "downloadUrl": download_url,
-              "screenshotUrl": screenshot_url,
-              "releaseNotes": release_notes,
-              "isMandatory": False,
-              "isActive": True,
-          }
-          with open("release.json", "w", encoding="utf-8") as f:
-              json.dump(payload, f, indent=2)
-              f.write("\n")
+          download_url = f"https://github.com/{target_repo}/releases/download/{tag}/resonance-release.apk"
 
           with open(gh_output, "a", encoding="utf-8") as out:
               out.write(f"version_code={version_code}\n")
               out.write(f"version_name={version_name}\n")
               out.write(f"download_url={download_url}\n")
 
-          print(f"Built Resonance v{version_name} (Build {version_code})")
+          print(f"Verified Resonance APK v{version_name} (Build {version_code})")
           PY
 
-      - name: Upload APK and release.json build artifacts
+      - name: Remove temporary decoded signing and Firebase files from runner
+        if: always()
+        run: |
+          rm -f debug.keystore app/google-services.json
+
+      - name: Upload APK build artifact (APK only)
         uses: actions/upload-artifact@v6
         with:
           name: resonance-release-apk
-          path: |
-            ./resonance-release.apk
-            ./release.json
+          path: ./resonance-release.apk
           retention-days: 30
 
-      - name: Publish GitHub Release with direct APK download
+      - name: Publish GitHub Release (APK only)
         uses: softprops/action-gh-release@v2
         with:
+          repository: ${{ secrets.PUBLIC_RELEASE_REPO || github.repository }}
+          token: ${{ secrets.RELEASE_PUSH_TOKEN || secrets.GITHUB_TOKEN }}
           tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
           name: Resonance v${{ steps.apk_meta.outputs.version_name }} (Build ${{ steps.apk_meta.outputs.version_code }})
           body: |
             ### Resonance v${{ steps.apk_meta.outputs.version_name }} (Build ${{ steps.apk_meta.outputs.version_code }})
             ${{ inputs.release_notes || 'Latest Resonance Android release.' }}
-
-            **Admin Studio Direct Download URL:**
-            `${{ steps.apk_meta.outputs.download_url }}`
-
-            Paste the URL above into **Creator Studio → App Update** (with optional preview screenshot) to push the Home Screen update pop-up to all listeners.
           files: |
             ./resonance-release.apk
-            ./release.json

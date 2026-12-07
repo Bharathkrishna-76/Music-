@@ -122,6 +122,7 @@ import com.example.ui.components.NeumorphicChip
 import com.example.ui.components.NeumorphicIconButton
 import com.example.ui.components.PlayerBackdropCanvas
 import com.example.ui.components.PlayerVisualStyle
+import com.example.ui.components.PlayerVisualStyleBottomSheet
 import com.example.ui.components.ResonanceArtwork
 import com.example.ui.components.formatDurationMs
 import com.example.ui.components.neumorphicRaised
@@ -165,7 +166,9 @@ fun FullScreenPlayerSheet(
     onOpenLyricsOverlay: () -> Unit = {},
     isOfflineDownloadUnlocked: Boolean = true,
     streakProgressDays: Int = StreakAchievementEngine.OFFLINE_UNLOCK_STREAK_DAYS,
-    onOpenStreakSheet: () -> Unit = {}
+    onOpenStreakSheet: () -> Unit = {},
+    selectedVisualStyle: PlayerVisualStyle = PlayerVisualStyle.COLOR_BUBBLES,
+    onSelectVisualStyle: (PlayerVisualStyle) -> Unit = {}
 ) {
     BackHandler(onBack = onCollapse)
     val neu = LocalNeumorphicColors.current
@@ -181,7 +184,8 @@ fun FullScreenPlayerSheet(
     var showQueueSheet by remember { mutableStateOf(false) }
     var showEqualizerSheet by remember { mutableStateOf(showEqualizerOnOpen) }
     var showSleepTimerDialog by remember { mutableStateOf(false) }
-    var visualStyle by remember { mutableStateOf(PlayerVisualStyle.COLOR_BUBBLES) }
+    var showVisualStyleSheet by remember { mutableStateOf(false) }
+    var visualStyle by remember(selectedVisualStyle) { mutableStateOf(selectedVisualStyle) }
     var showOfflineLockDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(showEqualizerOnOpen) {
@@ -670,10 +674,7 @@ fun FullScreenPlayerSheet(
                         icon = Icons.Filled.AutoAwesome,
                         label = visualStyle.label,
                         active = visualStyle != PlayerVisualStyle.STUDIO_CALM,
-                        onClick = {
-                            val styles = PlayerVisualStyle.entries
-                            visualStyle = styles[(styles.indexOf(visualStyle) + 1) % styles.size]
-                        },
+                        onClick = { showVisualStyleSheet = true },
                         testTag = "player_visual_style_button"
                     )
                     val timerActive = playback.sleepTimerRemainingMs > 0L
@@ -730,6 +731,17 @@ fun FullScreenPlayerSheet(
                 onCancelSleepTimer()
                 showSleepTimerDialog = false
             }
+        )
+    }
+
+    if (showVisualStyleSheet) {
+        PlayerVisualStyleBottomSheet(
+            selectedStyle = visualStyle,
+            onSelectStyle = { style ->
+                visualStyle = style
+                onSelectVisualStyle(style)
+            },
+            onDismiss = { showVisualStyleSheet = false }
         )
     }
 

@@ -31,15 +31,84 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
-enum class PlayerVisualStyle(val label: String) {
-    COLOR_BUBBLES("Color Bubbles"),
-    AURORA_WAVES("Aurora Waves"),
-    PRISM_GLOW("Prism Glow"),
-    STUDIO_CALM("Studio Calm");
+enum class PlayerVisualStyle(
+    val label: String,
+    val subtitle: String,
+    val primaryColor: Color,
+    val secondaryColor: Color
+) {
+    COLOR_BUBBLES(
+        label = "Color Bubbles",
+        subtitle = "Iridescent soap orbs",
+        primaryColor = VioletPrimary,
+        secondaryColor = CyanAccent
+    ),
+    AURORA_WAVES(
+        label = "Aurora Waves",
+        subtitle = "Harmonic vinyl ripples",
+        primaryColor = CyanAccent,
+        secondaryColor = ElectricBlue
+    ),
+    PRISM_GLOW(
+        label = "Prism Glow",
+        subtitle = "Crystal facets & dust",
+        primaryColor = ElectricBlue,
+        secondaryColor = RoseFavourite
+    ),
+    COSMIC_NEBULA(
+        label = "Cosmic Nebula",
+        subtitle = "Constellations & meteors",
+        primaryColor = Color(0xFF6366F1),
+        secondaryColor = CyanAccent
+    ),
+    LIQUID_LAVA(
+        label = "Liquid Lava",
+        subtitle = "Morphing warm lava orbs",
+        primaryColor = Color(0xFFFF6B35),
+        secondaryColor = RoseFavourite
+    ),
+    FIREFLY_MEADOW(
+        label = "Firefly Glow",
+        subtitle = "Weaving neon fireflies",
+        primaryColor = EmeraldSuccess,
+        secondaryColor = AmberWarning
+    ),
+    SOUND_SPECTRUM(
+        label = "Sound Spectrum",
+        subtitle = "360° & horizon equalizer",
+        primaryColor = VioletPrimary,
+        secondaryColor = EmeraldSuccess
+    ),
+    SAKURA_DRIFT(
+        label = "Sakura Drift",
+        subtitle = "Tumbling silk petals",
+        primaryColor = Color(0xFFF472B6),
+        secondaryColor = Color(0xFFFDE68A)
+    ),
+    LASER_GRID(
+        label = "Laser Grid",
+        subtitle = "Synthwave horizon beams",
+        primaryColor = RoseFavourite,
+        secondaryColor = CyanAccent
+    ),
+    STUDIO_CALM(
+        label = "Studio Calm",
+        subtitle = "Minimal ambient glow",
+        primaryColor = VioletPrimary,
+        secondaryColor = Color(0xFF94A3B8)
+    );
 
     fun next(): PlayerVisualStyle {
         val list = entries
         return list[(ordinal + 1) % list.size]
+    }
+
+    companion object {
+        fun fromRaw(raw: String?): PlayerVisualStyle {
+            if (raw.isNullOrBlank()) return COLOR_BUBBLES
+            return entries.firstOrNull { it.name.equals(raw.trim(), ignoreCase = true) }
+                ?: COLOR_BUBBLES
+        }
     }
 }
 
@@ -68,8 +137,7 @@ private data class PrismSpec(
 
 /**
  * Dynamic, translucent multi-color animated canvas backdrop rendered behind the Now Playing screen.
- * Cycles seamlessly between translucent floating color bubbles, neon aurora sound waves, prismatic
- * floating geometry, and studio calm glow.
+ * Supports 10 distinct live visual backdrops that respond smoothly to playback state and theme mode.
  */
 @Composable
 fun PlayerBackdropCanvas(
@@ -154,17 +222,21 @@ fun PlayerBackdropCanvas(
         }
     }
 
+    val effectSpecs = rememberBackdropEffectSpecs()
+
     Canvas(modifier = modifier.fillMaxSize()) {
         val w = size.width
         val h = size.height
         if (w <= 0f || h <= 0f) return@Canvas
 
-        // Ambient shifting aurora base clouds present in all styles
+        val effectiveAlpha = intensity * themeAlphaBoost
+
+        // Style-matched ambient shifting aurora clouds present behind all animations
         drawAuroraClouds(
             phase = effectivePhase,
             pulse = effectivePulse,
-            intensity = intensity * themeAlphaBoost,
-            subtleOnly = visualStyle == PlayerVisualStyle.STUDIO_CALM
+            intensity = effectiveAlpha,
+            visualStyle = visualStyle
         )
 
         when (visualStyle) {
@@ -173,7 +245,7 @@ fun PlayerBackdropCanvas(
                     bubbles = bubbles,
                     phase = effectivePhase,
                     pulse = effectivePulse,
-                    alphaMult = intensity * themeAlphaBoost
+                    alphaMult = effectiveAlpha
                 )
             }
 
@@ -181,7 +253,7 @@ fun PlayerBackdropCanvas(
                 drawNeonSoundWavesAndRipples(
                     phase = effectivePhase,
                     pulse = effectivePulse,
-                    alphaMult = intensity * themeAlphaBoost
+                    alphaMult = effectiveAlpha
                 )
             }
 
@@ -190,7 +262,59 @@ fun PlayerBackdropCanvas(
                     prisms = prisms,
                     phase = effectivePhase,
                     pulse = effectivePulse,
-                    alphaMult = intensity * themeAlphaBoost
+                    alphaMult = effectiveAlpha
+                )
+            }
+
+            PlayerVisualStyle.COSMIC_NEBULA -> {
+                drawCosmicNebula(
+                    stars = effectSpecs.stars,
+                    phase = effectivePhase,
+                    pulse = effectivePulse,
+                    alphaMult = effectiveAlpha
+                )
+            }
+
+            PlayerVisualStyle.LIQUID_LAVA -> {
+                drawLiquidLava(
+                    blobs = effectSpecs.lavaBlobs,
+                    phase = effectivePhase,
+                    pulse = effectivePulse,
+                    alphaMult = effectiveAlpha
+                )
+            }
+
+            PlayerVisualStyle.FIREFLY_MEADOW -> {
+                drawFireflyMeadow(
+                    fireflies = effectSpecs.fireflies,
+                    phase = effectivePhase,
+                    pulse = effectivePulse,
+                    alphaMult = effectiveAlpha
+                )
+            }
+
+            PlayerVisualStyle.SOUND_SPECTRUM -> {
+                drawSoundSpectrum(
+                    phase = effectivePhase,
+                    pulse = effectivePulse,
+                    alphaMult = effectiveAlpha
+                )
+            }
+
+            PlayerVisualStyle.SAKURA_DRIFT -> {
+                drawSakuraDrift(
+                    petals = effectSpecs.petals,
+                    phase = effectivePhase,
+                    pulse = effectivePulse,
+                    alphaMult = effectiveAlpha
+                )
+            }
+
+            PlayerVisualStyle.LASER_GRID -> {
+                drawLaserGrid(
+                    phase = effectivePhase,
+                    pulse = effectivePulse,
+                    alphaMult = effectiveAlpha
                 )
             }
 
@@ -203,12 +327,23 @@ private fun DrawScope.drawAuroraClouds(
     phase: Float,
     pulse: Float,
     intensity: Float,
-    subtleOnly: Boolean
+    visualStyle: PlayerVisualStyle
 ) {
     val w = size.width
     val h = size.height
     val angle = phase * 2f * PI.toFloat()
-    val alphaScale = if (subtleOnly) 0.14f * intensity else 0.24f * intensity
+    val subtleOnly = visualStyle == PlayerVisualStyle.STUDIO_CALM
+    val alphaScale = if (subtleOnly) 0.14f * intensity else 0.23f * intensity
+
+    val (cloud1, cloud2, cloud3) = when (visualStyle) {
+        PlayerVisualStyle.LIQUID_LAVA -> Triple(Color(0xFFFF6B35), RoseFavourite, AmberWarning)
+        PlayerVisualStyle.FIREFLY_MEADOW -> Triple(EmeraldSuccess, AmberWarning, CyanAccent)
+        PlayerVisualStyle.SAKURA_DRIFT -> Triple(Color(0xFFF472B6), VioletPrimary, Color(0xFFFDE68A))
+        PlayerVisualStyle.COSMIC_NEBULA -> Triple(Color(0xFF4F46E5), CyanAccent, VioletPrimary)
+        PlayerVisualStyle.LASER_GRID -> Triple(RoseFavourite, VioletPrimary, CyanAccent)
+        PlayerVisualStyle.SOUND_SPECTRUM -> Triple(ElectricBlue, VioletPrimary, EmeraldSuccess)
+        else -> Triple(VioletPrimary, CyanAccent, RoseFavourite)
+    }
 
     val c1Center = Offset(
         x = w * (0.25f + 0.18f * cos(angle)),
@@ -216,7 +351,7 @@ private fun DrawScope.drawAuroraClouds(
     )
     drawCircle(
         brush = Brush.radialGradient(
-            colors = listOf(VioletPrimary.copy(alpha = alphaScale), Color.Transparent),
+            colors = listOf(cloud1.copy(alpha = alphaScale), Color.Transparent),
             center = c1Center,
             radius = w * (0.68f + 0.08f * pulse)
         ),
@@ -230,7 +365,7 @@ private fun DrawScope.drawAuroraClouds(
     )
     drawCircle(
         brush = Brush.radialGradient(
-            colors = listOf(CyanAccent.copy(alpha = alphaScale * 0.95f), Color.Transparent),
+            colors = listOf(cloud2.copy(alpha = alphaScale * 0.95f), Color.Transparent),
             center = c2Center,
             radius = w * (0.62f + 0.06f * (1f - pulse))
         ),
@@ -244,7 +379,7 @@ private fun DrawScope.drawAuroraClouds(
     )
     drawCircle(
         brush = Brush.radialGradient(
-            colors = listOf(RoseFavourite.copy(alpha = alphaScale * 0.85f), Color.Transparent),
+            colors = listOf(cloud3.copy(alpha = alphaScale * 0.85f), Color.Transparent),
             center = c3Center,
             radius = w * 0.60f
         ),

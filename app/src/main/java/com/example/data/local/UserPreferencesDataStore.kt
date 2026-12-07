@@ -36,7 +36,8 @@ data class AppSettings(
     val pendingUpdateBaselineInstallTimeMs: Long = 0L,
     val completedUpdateVersionCode: Int = 0,
     val termsAccepted: Boolean = false,
-    val termsAcceptedAtMs: Long = 0L
+    val termsAcceptedAtMs: Long = 0L,
+    val playerVisualStyle: String = "COLOR_BUBBLES"
 )
 
 class UserPreferencesDataStore(private val context: Context) {
@@ -64,6 +65,7 @@ class UserPreferencesDataStore(private val context: Context) {
         val COMPLETED_UPDATE_VERSION_CODE = intPreferencesKey("completed_update_version_code")
         val TERMS_ACCEPTED = booleanPreferencesKey("terms_accepted")
         val TERMS_ACCEPTED_AT_MS = longPreferencesKey("terms_accepted_at_ms")
+        val PLAYER_VISUAL_STYLE = stringPreferencesKey("player_visual_style")
     }
 
     val settingsFlow: Flow<AppSettings> = context.dataStore.data.map { prefs ->
@@ -89,7 +91,8 @@ class UserPreferencesDataStore(private val context: Context) {
             pendingUpdateBaselineInstallTimeMs = prefs[Keys.PENDING_UPDATE_BASELINE_INSTALL_TIME] ?: 0L,
             completedUpdateVersionCode = prefs[Keys.COMPLETED_UPDATE_VERSION_CODE] ?: 0,
             termsAccepted = prefs[Keys.TERMS_ACCEPTED] ?: false,
-            termsAcceptedAtMs = prefs[Keys.TERMS_ACCEPTED_AT_MS] ?: 0L
+            termsAcceptedAtMs = prefs[Keys.TERMS_ACCEPTED_AT_MS] ?: 0L,
+            playerVisualStyle = prefs[Keys.PLAYER_VISUAL_STYLE] ?: "COLOR_BUBBLES"
         )
     }
 
@@ -177,6 +180,12 @@ class UserPreferencesDataStore(private val context: Context) {
         context.dataStore.edit {
             it[Keys.TERMS_ACCEPTED] = accepted
             it[Keys.TERMS_ACCEPTED_AT_MS] = if (accepted) System.currentTimeMillis() else 0L
+        }
+    }
+
+    suspend fun setPlayerVisualStyle(styleName: String) {
+        context.dataStore.edit {
+            it[Keys.PLAYER_VISUAL_STYLE] = styleName
         }
     }
 }

@@ -9,6 +9,7 @@ import com.example.domain.streak.StreakAchievementEngine
 import com.example.domain.update.AppUpdateChecker
 import com.example.domain.update.AppUpdateDecision
 import com.example.domain.youtube.YouTubeLinkParser
+import com.example.ui.components.PlayerVisualStyle
 import com.example.ui.components.WindowHeightSize
 import com.example.ui.components.WindowWidthSize
 import com.example.ui.components.calculateResponsiveWindowInfo
@@ -467,6 +468,32 @@ class DomainParsersUnitTest {
             "https://play.google.com/store/apps/details?id=com.aistudio.originalmusic.krmvqt",
             AppUpdateChecker.resolveDirectDownloadUrl("https://play.google.com/store/apps/details?id=com.aistudio.originalmusic.krmvqt")
         )
+    }
+
+    @Test
+    fun playerVisualStyle_exposesTenUniqueStylesWithSafeFallbackAndCycle() {
+        val styles = PlayerVisualStyle.entries
+        assertTrue("Expected at least 10 visual backdrop styles", styles.size >= 10)
+        assertEquals(styles.size, styles.map { it.label }.distinct().size)
+        assertEquals(styles.size, styles.map { it.subtitle }.distinct().size)
+
+        // Round-trip DataStore serialization + unknown fallback
+        styles.forEach { style ->
+            assertEquals(style, PlayerVisualStyle.fromRaw(style.name))
+            assertEquals(style, PlayerVisualStyle.fromRaw(style.name.lowercase()))
+        }
+        assertEquals(PlayerVisualStyle.COLOR_BUBBLES, PlayerVisualStyle.fromRaw(null))
+        assertEquals(PlayerVisualStyle.COLOR_BUBBLES, PlayerVisualStyle.fromRaw("UNKNOWN_STYLE"))
+
+        // Cycling visits every style and wraps cleanly back to start
+        var cursor = styles.first()
+        val visited = mutableSetOf<PlayerVisualStyle>()
+        repeat(styles.size) {
+            visited += cursor
+            cursor = cursor.next()
+        }
+        assertEquals(styles.size, visited.size)
+        assertEquals(styles.first(), cursor)
     }
 }
 

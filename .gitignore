@@ -17,6 +17,11 @@ local.properties
 .env
 backend/.env
 debug.keystore
+debug.keystore.base64
+app/google-services.json
+firebase-applet-config.json
+release.json
+public/assets/
 *.jks
 *.p12
 *.pem

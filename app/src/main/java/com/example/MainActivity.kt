@@ -98,6 +98,7 @@ import com.example.ui.components.AppUpdateDialog
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.LocalResponsiveWindowInfo
 import com.example.ui.components.MiniPlayerBar
+import com.example.ui.components.PlayerVisualStyle
 import com.example.ui.components.StreakAndAchievementsSheet
 import com.example.ui.components.SynchronizedLyricsOverlay
 import com.example.ui.components.rememberCurrentResponsiveWindowInfo
@@ -1166,6 +1167,10 @@ private fun ResonanceAuthenticatedShell(
                 onOpenStreakSheet = {
                     showFullPlayer = false
                     showStreakSheet = true
+                },
+                selectedVisualStyle = PlayerVisualStyle.fromRaw(appSettings.playerVisualStyle),
+                onSelectVisualStyle = { style ->
+                    scope.launch { prefs.setPlayerVisualStyle(style.name) }
                 }
             )
         }
