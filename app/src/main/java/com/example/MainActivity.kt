@@ -142,6 +142,7 @@ import com.example.ui.viewmodel.AdminViewModel
 import com.example.ui.viewmodel.AuthViewModel
 import com.example.ui.viewmodel.CatalogViewModel
 import com.example.ui.viewmodel.PlayerViewModel
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.launch
@@ -192,10 +193,28 @@ class MainActivity : ComponentActivity() {
             }
 
             val db = remember(context) {
-                FirebaseFirestore.getInstance(
-                    context.applicationContext.getString(R.string.firestore_database_id)
-                )
+                val appCtx = context.applicationContext
+                if (FirebaseApp.getApps(appCtx).isEmpty()) {
+                    runCatching { FirebaseApp.initializeApp(appCtx) }
+                }
+                if (FirebaseApp.getApps(appCtx).isEmpty()) {
+                    null
+                } else {
+                    runCatching {
+                        FirebaseFirestore.getInstance(
+                            appCtx.getString(R.string.firestore_database_id)
+                        )
+                    }.getOrNull()
+                }
             }
+
+            if (db == null) {
+                ResonanceTheme(themeMode = "DARK") {
+                    FirebaseConfigMissingScreen()
+                }
+                return@setContent
+            }
+
             val prefs = remember(context) { UserPreferencesDataStore(context.applicationContext) }
             val authRepository = remember(db) { AuthRepository(db) }
 
@@ -1382,4 +1401,22 @@ private fun readInstalledPackageLastUpdateTimeMs(context: Context): Long {
         }
         pkgInfo.lastUpdateTime
     }.getOrDefault(0L)
+}
+
+@Composable
+private fun FirebaseConfigMissingScreen() {
+    val neu = LocalNeumorphicColors.current
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .fillMaxSize()
+            .background(ResonanceGradients.adaptiveBackdrop())
+            .padding(24.dp)
+    ) {
+        EmptyStateCard(
+            title = "Firebase Configuration Missing",
+            subtitle = "This preview build was compiled without app/google-services.json. GitHub Actions automatically restores it from the GOOGLE_SERVICES_JSON secret when building release APKs. To test live cloud sync in AI Studio preview, restore app/google-services.json locally (it stays ignored by .gitignore).",
+            modifier = Modifier.widthIn(max = 460.dp)
+        )
+    }
 }
