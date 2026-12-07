@@ -742,13 +742,53 @@ class MusicCatalogRepository(
         db.collection("appConfig")
             .document("release")
             .snapshots()
-            .map { doc ->
-                if (!doc.exists()) null else doc.toObject(AppReleaseConfig::class.java)
-            }
+            .map { doc -> doc.toAppReleaseConfigOrNull() }
             .catch { error ->
                 logFlowFirestoreError(error, OperationType.GET, "appConfig/release")
                 emit(null)
             }
+
+    /**
+     * Explicitly queries Firestore from the server (with cache fallback if offline) so opening or
+     * resuming the app always checks the latest published update configuration immediately.
+     */
+    suspend fun fetchLatestAppReleaseConfig(): AppReleaseConfig? {
+        if (auth.currentUser == null) return null
+        val docRef = db.collection("appConfig").document("release")
+        return try {
+            val serverSnap = runCatching { docRef.get(com.google.firebase.firestore.Source.SERVER).await() }
+                .getOrNull()
+            val snap = serverSnap ?: docRef.get().await()
+            snap.toAppReleaseConfigOrNull()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logFlowFirestoreError(e, OperationType.GET, "appConfig/release")
+            null
+        }
+    }
+
+    private fun DocumentSnapshot.toAppReleaseConfigOrNull(): AppReleaseConfig? {
+        if (!exists()) return null
+        val code = (getLong("latestVersionCode") ?: getLong("versionCode"))?.toInt() ?: 1
+        val name = (getString("latestVersionName") ?: getString("versionName")).orEmpty().ifBlank { "1.0.0" }
+        val url = getString("downloadUrl").orEmpty()
+        val screenshot = getString("screenshotUrl").orEmpty()
+        val notes = getString("releaseNotes").orEmpty()
+        val mandatory = getBoolean("isMandatory") ?: getBoolean("mandatory") ?: false
+        val active = getBoolean("isActive") ?: getBoolean("active") ?: false
+        return AppReleaseConfig(
+            id = id,
+            latestVersionCode = code,
+            latestVersionName = name,
+            downloadUrl = url,
+            screenshotUrl = screenshot,
+            releaseNotes = notes,
+            isMandatory = mandatory,
+            isActive = active,
+            updatedAt = getTimestamp("updatedAt")
+        )
+    }
 
     suspend fun saveAppReleaseConfig(config: AppReleaseConfig) {
         requireUserId()

@@ -8,6 +8,7 @@ import com.example.domain.model.UserListeningStats
 import com.example.domain.streak.StreakAchievementEngine
 import com.example.domain.update.AppUpdateChecker
 import com.example.domain.update.AppUpdateDecision
+import com.example.domain.update.GitHubReleaseResolver
 import com.example.domain.youtube.YouTubeLinkParser
 import com.example.ui.components.PlayerVisualStyle
 import com.example.ui.components.WindowHeightSize
@@ -494,6 +495,59 @@ class DomainParsersUnitTest {
         }
         assertEquals(styles.size, visited.size)
         assertEquals(styles.first(), cursor)
+    }
+
+    @Test
+    fun gitHubReleaseResolver_detectsNewerApkReleaseAndRespectsPausedConfig() {
+        val repo = GitHubReleaseResolver.extractOwnerRepo(
+            "https://github.com/Bharathkrishna-76/resonance-releases/releases/download/v1.6.2/resonance-release.apk"
+        )
+        assertEquals("Bharathkrishna-76" to "resonance-releases", repo)
+        assertNull(GitHubReleaseResolver.extractOwnerRepo("https://drive.google.com/file/d/abc123456789/view"))
+
+        val activeBase = AppReleaseConfig(
+            latestVersionCode = 9,
+            latestVersionName = "1.6.2",
+            downloadUrl = "https://github.com/Bharathkrishna-76/resonance-releases/releases/download/v1.6.2/resonance-release.apk",
+            screenshotUrl = "https://lh3.googleusercontent.com/d/1AbCdEfGhIjKlMnOpQrStUv=w1000",
+            releaseNotes = "Old notes",
+            isMandatory = false,
+            isActive = true
+        )
+        val latestJson = """
+            {
+              "tag_name": "v1.6.3",
+              "draft": false,
+              "body": "New 10 live Now Playing backdrops!",
+              "assets": [
+                {
+                  "name": "resonance-release.apk",
+                  "browser_download_url": "https://github.com/Bharathkrishna-76/resonance-releases/releases/download/v1.6.3/resonance-release.apk"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val upgraded = GitHubReleaseResolver.mergeGitHubReleaseJson(
+            baseConfig = activeBase,
+            jsonBody = latestJson,
+            installedVersionCode = 9
+        )
+        assertEquals(10, upgraded.latestVersionCode)
+        assertEquals("1.6.3", upgraded.latestVersionName)
+        assertEquals(
+            "https://github.com/Bharathkrishna-76/resonance-releases/releases/download/v1.6.3/resonance-release.apk",
+            upgraded.downloadUrl
+        )
+        assertEquals(activeBase.screenshotUrl, upgraded.screenshotUrl)
+        assertTrue(
+            AppUpdateChecker.evaluate(upgraded, installedVersionCode = 9, installedVersionName = "1.6.2")
+                is AppUpdateDecision.UpdateAvailable
+        )
+
+        // When admin pauses updates (isActive = false), GitHub latest must NOT re-enable prompts
+        val paused = activeBase.copy(isActive = false)
+        assertEquals(paused, GitHubReleaseResolver.mergeGitHubReleaseJson(paused, latestJson, installedVersionCode = 9))
     }
 }
 

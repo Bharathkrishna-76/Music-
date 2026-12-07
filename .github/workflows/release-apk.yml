@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Release tag (e.g. v1.6.2)'
+        description: 'Release tag (e.g. v1.6.3)'
         required: true
-        default: 'v1.6.2'
+        default: 'v1.6.3'
       release_notes:
         description: 'What is new in this release'
         required: false
@@ -137,15 +137,24 @@ jobs:
           path: ./resonance-release.apk
           retention-days: 30
 
-      - name: Publish GitHub Release (APK only)
-        uses: softprops/action-gh-release@v2
-        with:
-          repository: ${{ secrets.PUBLIC_RELEASE_REPO || github.repository }}
-          token: ${{ secrets.RELEASE_PUSH_TOKEN || secrets.GITHUB_TOKEN }}
-          tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
-          name: Resonance v${{ steps.apk_meta.outputs.version_name }} (Build ${{ steps.apk_meta.outputs.version_code }})
-          body: |
-            ### Resonance v${{ steps.apk_meta.outputs.version_name }} (Build ${{ steps.apk_meta.outputs.version_code }})
-            ${{ inputs.release_notes || 'Latest Resonance Android release.' }}
-          files: |
-            ./resonance-release.apk
+      - name: Publish GitHub Release (APK only, zero Node 20 warnings)
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PUSH_TOKEN || secrets.GITHUB_TOKEN }}
+          TARGET_REPO: ${{ secrets.PUBLIC_RELEASE_REPO || github.repository }}
+          TAG_NAME: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
+          VERSION_NAME: ${{ steps.apk_meta.outputs.version_name }}
+          VERSION_CODE: ${{ steps.apk_meta.outputs.version_code }}
+          RELEASE_NOTES: ${{ inputs.release_notes || 'Latest Resonance Android release.' }}
+        run: |
+          NOTES_BODY=$(printf '### Resonance v%s (Build %s)\n%s\n' "$VERSION_NAME" "$VERSION_CODE" "$RELEASE_NOTES")
+          if gh release view "$TAG_NAME" --repo "$TARGET_REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" ./resonance-release.apk --repo "$TARGET_REPO" --clobber
+            gh release edit "$TAG_NAME" --repo "$TARGET_REPO" \
+              --title "Resonance v${VERSION_NAME} (Build ${VERSION_CODE})" \
+              --notes "$NOTES_BODY"
+          else
+            gh release create "$TAG_NAME" ./resonance-release.apk \
+              --repo "$TARGET_REPO" \
+              --title "Resonance v${VERSION_NAME} (Build ${VERSION_CODE})" \
+              --notes "$NOTES_BODY"
+          fi

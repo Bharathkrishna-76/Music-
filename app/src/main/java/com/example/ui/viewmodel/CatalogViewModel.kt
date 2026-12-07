@@ -3,6 +3,7 @@ package com.example.ui.viewmodel
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
 import com.example.data.local.CachedCatalogDao
 import com.example.data.local.CachedSongEntity
 import com.example.data.local.DownloadedSongEntity
@@ -14,6 +15,7 @@ import com.example.data.remote.MusicCatalogRepository
 import com.example.data.remote.UserLibraryRepository
 import com.example.data.remote.unwrapFirestoreException
 import com.example.domain.drive.DriveLinkParser
+import com.example.domain.update.GitHubReleaseResolver
 import com.example.domain.model.Album
 import com.example.domain.model.AppReleaseConfig
 import com.example.domain.model.Artist
@@ -34,6 +36,7 @@ import com.example.service.OfflineDownloadManager
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentSnapshot
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -42,6 +45,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -202,13 +206,58 @@ class CatalogViewModel(
         initialValue = UiState.Loading
     )
 
-    val appReleaseConfig: StateFlow<AppReleaseConfig?> = catalogRepository.observeAppReleaseConfig()
-        .catch { emit(null) }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000L),
-            initialValue = null
-        )
+    private val _forcedAppReleaseConfig = MutableStateFlow<AppReleaseConfig?>(null)
+
+    val appReleaseConfig: StateFlow<AppReleaseConfig?> = combine(
+        catalogRepository.observeAppReleaseConfig()
+            .retryWhen { _, attempt ->
+                if (attempt < 5) {
+                    delay(2_500L)
+                    true
+                } else {
+                    false
+                }
+            }
+            .catch { emit(null) },
+        _forcedAppReleaseConfig
+    ) { liveConfig, forcedConfig ->
+        when {
+            forcedConfig != null && liveConfig == null -> forcedConfig
+            forcedConfig == null -> liveConfig
+            liveConfig == null -> null
+            // Prefer whichever active config has the higher version, or honor an explicit live pause
+            !liveConfig.isActive -> liveConfig
+            forcedConfig.latestVersionCode > liveConfig.latestVersionCode -> forcedConfig
+            else -> liveConfig
+        }
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000L),
+        initialValue = null
+    )
+
+    init {
+        refreshAppReleaseConfig()
+    }
+
+    /**
+     * Fetches the latest app release configuration directly from Firestore server and checks
+     * GitHub Releases when an active GitHub APK URL is configured.
+     */
+    fun refreshAppReleaseConfig(onComplete: ((AppReleaseConfig?) -> Unit)? = null) {
+        viewModelScope.launch {
+            val serverConfig = catalogRepository.fetchLatestAppReleaseConfig()
+                ?: appReleaseConfig.value
+            val resolved = GitHubReleaseResolver.resolveNewerReleaseIfAvailable(
+                baseConfig = serverConfig,
+                installedVersionCode = BuildConfig.VERSION_CODE
+            )
+            if (resolved != null) {
+                _forcedAppReleaseConfig.value = resolved
+            }
+            onComplete?.invoke(resolved ?: appReleaseConfig.value)
+        }
+    }
 
     val cachedOfflineSongs: StateFlow<List<Song>> = cachedCatalogDao.observeCachedSongs()
         .map { list ->

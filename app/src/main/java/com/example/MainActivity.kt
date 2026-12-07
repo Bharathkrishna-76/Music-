@@ -53,6 +53,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -70,6 +71,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -432,6 +436,18 @@ private fun ResonanceAuthenticatedShell(
     val isLoadingMore by catalogViewModel.isLoadingMore.collectAsStateWithLifecycle()
     val actionMessage by catalogViewModel.actionMessage.collectAsStateWithLifecycle()
     val appReleaseConfig by catalogViewModel.appReleaseConfig.collectAsStateWithLifecycle()
+
+    // Force-refresh latest update metadata whenever the app launches or returns to foreground
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, catalogViewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                catalogViewModel.refreshAppReleaseConfig()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     var dismissedUpdateForSession by rememberSaveable { mutableStateOf(false) }
     var manualUpdatePrompt by remember { mutableStateOf<AppUpdateDecision.UpdateAvailable?>(null) }
@@ -913,24 +929,26 @@ private fun ResonanceAuthenticatedShell(
                                             onOpenStreakSheet = { showStreakSheet = true },
                                             appReleaseConfig = appReleaseConfig,
                                             onCheckForUpdatesClick = {
-                                                val check = AppUpdateChecker.evaluate(
-                                                    config = appReleaseConfig,
-                                                    installedVersionCode = BuildConfig.VERSION_CODE,
-                                                    installedVersionName = BuildConfig.VERSION_NAME,
-                                                    dismissedVersionCode = 0,
-                                                    ignoreDismissed = true,
-                                                    isAdmin = isTrustedAdmin,
-                                                    completedVersionCode = effectiveCompletedVersionCode
-                                                )
-                                                when (check) {
-                                                    is AppUpdateDecision.UpdateAvailable -> {
-                                                        manualUpdatePrompt = check
-                                                    }
-                                                    AppUpdateDecision.UpToDate -> {
-                                                        scope.launch {
-                                                            snackbarHostState.showSnackbar(
-                                                                "You're on the latest version (v${BuildConfig.VERSION_NAME})."
-                                                            )
+                                                catalogViewModel.refreshAppReleaseConfig { freshConfig ->
+                                                    val check = AppUpdateChecker.evaluate(
+                                                        config = freshConfig,
+                                                        installedVersionCode = BuildConfig.VERSION_CODE,
+                                                        installedVersionName = BuildConfig.VERSION_NAME,
+                                                        dismissedVersionCode = 0,
+                                                        ignoreDismissed = true,
+                                                        isAdmin = isTrustedAdmin,
+                                                        completedVersionCode = effectiveCompletedVersionCode
+                                                    )
+                                                    when (check) {
+                                                        is AppUpdateDecision.UpdateAvailable -> {
+                                                            manualUpdatePrompt = check
+                                                        }
+                                                        AppUpdateDecision.UpToDate -> {
+                                                            scope.launch {
+                                                                snackbarHostState.showSnackbar(
+                                                                    "You're on the latest version (v${BuildConfig.VERSION_NAME})."
+                                                                )
+                                                            }
                                                         }
                                                     }
                                                 }
