@@ -17,8 +17,12 @@ android {
     applicationId = "com.aistudio.originalmusic.krmvqt"
     minSdk = 24
     targetSdk = 36
-    versionCode = 10
-    versionName = "1.6.3"
+    val propVersionCode = providers.gradleProperty("appVersionCode").orNull?.toIntOrNull()
+    val propVersionName = providers.gradleProperty("appVersionName").orNull?.trim()?.takeIf { it.isNotEmpty() }
+    val propGithubRepo = providers.gradleProperty("githubReleasesRepo").orNull?.trim().orEmpty()
+    versionCode = propVersionCode ?: 11
+    versionName = propVersionName ?: "1.6.4"
+    buildConfigField("String", "GITHUB_RELEASES_REPO", "\"${propGithubRepo.replace("\"", "")}\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

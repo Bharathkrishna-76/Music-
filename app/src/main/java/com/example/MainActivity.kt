@@ -449,7 +449,7 @@ private fun ResonanceAuthenticatedShell(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    var dismissedUpdateForSession by rememberSaveable { mutableStateOf(false) }
+    var dismissedUpdateVersionInSession by rememberSaveable { mutableStateOf(0) }
     var manualUpdatePrompt by remember { mutableStateOf<AppUpdateDecision.UpdateAvailable?>(null) }
 
     val currentInstallTimeMs = remember(context) { readInstalledPackageLastUpdateTimeMs(context) }
@@ -509,7 +509,7 @@ private fun ResonanceAuthenticatedShell(
     val autoUpdateDecision = remember(
         appReleaseConfig,
         appSettings.dismissedUpdateVersionCode,
-        dismissedUpdateForSession,
+        dismissedUpdateVersionInSession,
         isTrustedAdmin,
         effectiveCompletedVersionCode
     ) {
@@ -523,7 +523,7 @@ private fun ResonanceAuthenticatedShell(
         )
         if (decision is AppUpdateDecision.UpdateAvailable &&
             (!decision.config.isMandatory || isTrustedAdmin) &&
-            dismissedUpdateForSession
+            dismissedUpdateVersionInSession >= decision.config.latestVersionCode
         ) {
             AppUpdateDecision.UpToDate
         } else {
@@ -937,17 +937,25 @@ private fun ResonanceAuthenticatedShell(
                                                         dismissedVersionCode = 0,
                                                         ignoreDismissed = true,
                                                         isAdmin = isTrustedAdmin,
-                                                        completedVersionCode = effectiveCompletedVersionCode
+                                                        completedVersionCode = 0
                                                     )
                                                     when (check) {
                                                         is AppUpdateDecision.UpdateAvailable -> {
                                                             manualUpdatePrompt = check
                                                         }
                                                         AppUpdateDecision.UpToDate -> {
+                                                            val statusText = when {
+                                                                freshConfig == null ->
+                                                                    "No update published in Creator Studio yet (Installed v${BuildConfig.VERSION_NAME} Build ${BuildConfig.VERSION_CODE})."
+                                                                !freshConfig.isActive ->
+                                                                    "Updates are currently paused in Creator Studio (v${freshConfig.latestVersionName})."
+                                                                AppUpdateChecker.normalizeUpdateUrl(freshConfig.downloadUrl) == null ->
+                                                                    "Published release is missing a valid https:// APK download link."
+                                                                else ->
+                                                                    "Up to date • Installed v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE}) / Server v${freshConfig.latestVersionName} (Build ${freshConfig.latestVersionCode})."
+                                                            }
                                                             scope.launch {
-                                                                snackbarHostState.showSnackbar(
-                                                                    "You're on the latest version (v${BuildConfig.VERSION_NAME})."
-                                                                )
+                                                                snackbarHostState.showSnackbar(statusText)
                                                             }
                                                         }
                                                     }
@@ -1102,6 +1110,9 @@ private fun ResonanceAuthenticatedShell(
                                 val isSaving by adminViewModel.isSaving.collectAsStateWithLifecycle()
                                 val statusMessage by adminViewModel.statusMessage.collectAsStateWithLifecycle()
 
+                                var isCheckingAdminUpdate by remember { mutableStateOf(false) }
+                                var adminUpdateStatus by remember { mutableStateOf<String?>(null) }
+
                                 AdminDashboardScreen(
                                     adminState = adminState,
                                     isSaving = isSaving,
@@ -1111,7 +1122,37 @@ private fun ResonanceAuthenticatedShell(
                                         playSongs(song, listOf(song), 0L)
                                         showFullPlayer = true
                                     },
-                                    onBack = { navController.popBackStack() }
+                                    onBack = { navController.popBackStack() },
+                                    latestReleaseConfig = appReleaseConfig,
+                                    isCheckingUpdate = isCheckingAdminUpdate,
+                                    updateCheckStatus = adminUpdateStatus,
+                                    onCheckForUpdates = {
+                                        isCheckingAdminUpdate = true
+                                        catalogViewModel.refreshAppReleaseConfig { freshConfig ->
+                                            isCheckingAdminUpdate = false
+                                            val check = AppUpdateChecker.evaluate(
+                                                config = freshConfig,
+                                                installedVersionCode = BuildConfig.VERSION_CODE,
+                                                installedVersionName = BuildConfig.VERSION_NAME,
+                                                dismissedVersionCode = 0,
+                                                ignoreDismissed = true,
+                                                isAdmin = isTrustedAdmin,
+                                                completedVersionCode = 0
+                                            )
+                                            when (check) {
+                                                is AppUpdateDecision.UpdateAvailable -> {
+                                                    adminUpdateStatus = "Update v${check.config.latestVersionName} ready to install."
+                                                    manualUpdatePrompt = check
+                                                }
+                                                AppUpdateDecision.UpToDate -> {
+                                                    adminUpdateStatus = "Up to date • Resonance v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})."
+                                                }
+                                            }
+                                        }
+                                    },
+                                    onOpenUpdatePopup = { update ->
+                                        manualUpdatePrompt = update
+                                    }
                                 )
                             }
                         }
@@ -1292,11 +1333,11 @@ private fun ResonanceAuthenticatedShell(
                     }
                 },
                 onLater = {
-                    dismissedUpdateForSession = true
+                    dismissedUpdateVersionInSession = update.config.latestVersionCode
                     manualUpdatePrompt = null
                 },
                 onSkipVersion = {
-                    dismissedUpdateForSession = true
+                    dismissedUpdateVersionInSession = update.config.latestVersionCode
                     manualUpdatePrompt = null
                     scope.launch {
                         prefs.setDismissedUpdateVersionCode(update.config.latestVersionCode)
@@ -1304,7 +1345,7 @@ private fun ResonanceAuthenticatedShell(
                 },
                 onManageInAdmin = if (isTrustedAdmin) {
                     {
-                        dismissedUpdateForSession = true
+                        dismissedUpdateVersionInSession = update.config.latestVersionCode
                         manualUpdatePrompt = null
                         if (navController.currentDestination?.route != Routes.ADMIN_DASHBOARD) {
                             navController.navigate(Routes.ADMIN_DASHBOARD)

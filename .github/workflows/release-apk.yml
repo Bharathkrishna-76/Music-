@@ -7,13 +7,13 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Release tag (e.g. v1.6.3)'
+        description: 'Release tag (e.g. v1.6.4)'
         required: true
-        default: 'v1.6.3'
+        default: 'v1.6.4'
       release_notes:
-        description: 'What is new in this release'
+        description: 'What changed in this update (leave blank to auto-list latest commits)'
         required: false
-        default: '• 10 live Now Playing background animations with live backdrop picker\n• Home Screen update pop-up with version & screenshot preview'
+        default: ''
       screenshot_url:
         description: 'Optional HTTPS screenshot preview URL for the Home Screen update pop-up'
         required: false
@@ -28,6 +28,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
+        with:
+          fetch-depth: 5
 
       - name: Set up JDK 21
         uses: actions/setup-java@v5
@@ -87,8 +89,20 @@ jobs:
       - name: Run unit tests
         run: ./gradlew :app:testDebugUnitTest --tests "com.example.domain.DomainParsersUnitTest"
 
-      - name: Build production APK
-        run: ./gradlew :app:assembleProduction
+      - name: Build production APK (auto-versioned with baked-in release repo)
+        env:
+          TAG_NAME: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
+          TARGET_REPO: ${{ secrets.PUBLIC_RELEASE_REPO || github.repository }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          CLEAN_VERSION="${TAG_NAME#v}"
+          CLEAN_VERSION="${CLEAN_VERSION#V}"
+          AUTO_CODE=$((10 + RUN_NUMBER))
+          echo "Building Resonance v${CLEAN_VERSION} (Build ${AUTO_CODE}) linked to ${TARGET_REPO}"
+          ./gradlew :app:assembleProduction \
+            -PappVersionCode="$AUTO_CODE" \
+            -PappVersionName="$CLEAN_VERSION" \
+            -PgithubReleasesRepo="$TARGET_REPO"
 
       - name: Verify APK metadata (APK-only release, no JSON asset)
         id: apk_meta
@@ -138,15 +152,30 @@ jobs:
           retention-days: 30
 
       - name: Publish GitHub Release (APK only, zero Node 20 warnings)
+        id: publish_release
         env:
           GH_TOKEN: ${{ secrets.RELEASE_PUSH_TOKEN || secrets.GITHUB_TOKEN }}
           TARGET_REPO: ${{ secrets.PUBLIC_RELEASE_REPO || github.repository }}
           TAG_NAME: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
           VERSION_NAME: ${{ steps.apk_meta.outputs.version_name }}
           VERSION_CODE: ${{ steps.apk_meta.outputs.version_code }}
-          RELEASE_NOTES: ${{ inputs.release_notes || 'Latest Resonance Android release.' }}
+          INPUT_NOTES: ${{ inputs.release_notes || '' }}
         run: |
-          NOTES_BODY=$(printf '### Resonance v%s (Build %s)\n%s\n' "$VERSION_NAME" "$VERSION_CODE" "$RELEASE_NOTES")
+          if [ -n "$INPUT_NOTES" ]; then
+            NOTES_BODY="$INPUT_NOTES"
+          else
+            COMMIT_BULLETS=$(git log -n 5 --no-merges --pretty=format:'• %s' || true)
+            if [ -n "$COMMIT_BULLETS" ]; then
+              NOTES_BODY="$COMMIT_BULLETS"
+            else
+              NOTES_BODY="• Latest improvements, new features & bug fixes"
+            fi
+          fi
+          {
+            echo "notes_body<<EOF_NOTES"
+            printf '%s\n' "$NOTES_BODY"
+            echo "EOF_NOTES"
+          } >> "$GITHUB_OUTPUT"
           if gh release view "$TAG_NAME" --repo "$TARGET_REPO" >/dev/null 2>&1; then
             gh release upload "$TAG_NAME" ./resonance-release.apk --repo "$TARGET_REPO" --clobber
             gh release edit "$TAG_NAME" --repo "$TARGET_REPO" \
@@ -158,3 +187,98 @@ jobs:
               --title "Resonance v${VERSION_NAME} (Build ${VERSION_CODE})" \
               --notes "$NOTES_BODY"
           fi
+
+      - name: Auto-publish update pop-up to Firestore (when FIREBASE_SERVICE_ACCOUNT_JSON is set)
+        env:
+          SA_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON || secrets.GOOGLE_APPLICATION_CREDENTIALS_JSON }}
+          VERSION_CODE: ${{ steps.apk_meta.outputs.version_code }}
+          VERSION_NAME: ${{ steps.apk_meta.outputs.version_name }}
+          DOWNLOAD_URL: ${{ steps.apk_meta.outputs.download_url }}
+          SCREENSHOT_URL: ${{ inputs.screenshot_url || '' }}
+          RELEASE_NOTES: ${{ steps.publish_release.outputs.notes_body || '• Latest improvements, new features & bug fixes' }}
+        run: |
+          set +x
+          if [ -z "$SA_JSON" ]; then
+            echo "Note: FIREBASE_SERVICE_ACCOUNT_JSON secret is not set. To trigger mobile update pop-ups, either add that secret OR paste $DOWNLOAD_URL in Creator Studio -> App Update (v$VERSION_NAME / Build $VERSION_CODE)."
+            exit 0
+          fi
+
+          python3 - <<'PY'
+          import base64, datetime, json, os, re, subprocess, tempfile, time, urllib.parse, urllib.request
+
+          sa_raw = os.environ["SA_JSON"].strip()
+          if not sa_raw.startswith("{"):
+              sa_raw = base64.b64decode("".join(sa_raw.split())).decode("utf-8")
+          sa = json.loads(sa_raw)
+          project_id = sa["project_id"]
+          client_email = sa["client_email"]
+          private_key = sa["private_key"]
+
+          with open("app/src/main/res/values/firebase_applet_config.xml", "r", encoding="utf-8") as f:
+              xml = f.read()
+          db_match = re.search(r'name="firestore_database_id"[^>]*>([^<]+)<', xml)
+          database_id = db_match.group(1).strip() if db_match else "(default)"
+
+          def b64url(data: bytes) -> str:
+              return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+          now = int(time.time())
+          header = b64url(json.dumps({"alg": "RS256", "typ": "JWT"}).encode())
+          claim = b64url(json.dumps({
+              "iss": client_email,
+              "scope": "https://www.googleapis.com/auth/datastore",
+              "aud": "https://oauth2.googleapis.com/token",
+              "iat": now,
+              "exp": now + 3600,
+          }).encode())
+          signing_input = f"{header}.{claim}".encode("ascii")
+
+          with tempfile.NamedTemporaryFile("w", delete=False) as kf:
+              kf.write(private_key)
+              key_path = kf.name
+          try:
+              sig = subprocess.check_output(
+                  ["openssl", "dgst", "-sha256", "-sign", key_path],
+                  input=signing_input,
+              )
+          finally:
+              os.remove(key_path)
+
+          assertion = f"{header}.{claim}.{b64url(sig)}"
+          token_req = urllib.request.Request(
+              "https://oauth2.googleapis.com/token",
+              data=urllib.parse.urlencode({
+                  "grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer",
+                  "assertion": assertion,
+              }).encode("utf-8"),
+              headers={"Content-Type": "application/x-www-form-urlencoded"},
+          )
+          with urllib.request.urlopen(token_req, timeout=15) as resp:
+              access_token = json.loads(resp.read().decode("utf-8"))["access_token"]
+
+          now_iso = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+          doc_body = {
+              "fields": {
+                  "latestVersionCode": {"integerValue": str(int(os.environ["VERSION_CODE"]))},
+                  "latestVersionName": {"stringValue": os.environ["VERSION_NAME"]},
+                  "downloadUrl": {"stringValue": os.environ["DOWNLOAD_URL"]},
+                  "screenshotUrl": {"stringValue": os.environ.get("SCREENSHOT_URL", "").strip()},
+                  "releaseNotes": {"stringValue": os.environ.get("RELEASE_NOTES", "").strip()[:2000]},
+                  "isMandatory": {"booleanValue": False},
+                  "isActive": {"booleanValue": True},
+                  "updatedAt": {"timestampValue": now_iso},
+              }
+          }
+          url = f"https://firestore.googleapis.com/v1/projects/{project_id}/databases/{urllib.parse.quote(database_id, safe='')}/documents/appConfig/release"
+          patch_req = urllib.request.Request(
+              url,
+              data=json.dumps(doc_body).encode("utf-8"),
+              method="PATCH",
+              headers={
+                  "Authorization": f"Bearer {access_token}",
+                  "Content-Type": "application/json",
+              },
+          )
+          with urllib.request.urlopen(patch_req, timeout=15) as resp:
+              print(f"Published v{os.environ['VERSION_NAME']} (Build {os.environ['VERSION_CODE']}) to Firestore appConfig/release (HTTP {resp.status})")
+          PY

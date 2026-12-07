@@ -140,7 +140,12 @@ fun AdminDashboardScreen(
     statusMessage: String?,
     adminViewModel: AdminViewModel,
     onPreviewSong: (Song) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    latestReleaseConfig: com.example.domain.model.AppReleaseConfig? = null,
+    isCheckingUpdate: Boolean = false,
+    updateCheckStatus: String? = null,
+    onCheckForUpdates: () -> Unit = {},
+    onOpenUpdatePopup: (com.example.domain.update.AppUpdateDecision.UpdateAvailable) -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
@@ -151,7 +156,6 @@ fun AdminDashboardScreen(
     val batchFraction by adminViewModel.batchUploadFraction.collectAsStateWithLifecycle()
     val coverUploadState by adminViewModel.coverUploadState.collectAsStateWithLifecycle()
     val audioUploadState by adminViewModel.audioUploadState.collectAsStateWithLifecycle()
-    val apkUploadState by adminViewModel.apkUploadState.collectAsStateWithLifecycle()
     val appReleaseConfig by adminViewModel.appReleaseConfig.collectAsStateWithLifecycle()
     val pendingDriveConsent by adminViewModel.pendingDriveConsent.collectAsStateWithLifecycle()
 
@@ -745,38 +749,11 @@ fun AdminDashboardScreen(
                     7 -> {
                         item(key = "admin_app_updates_tab") {
                             AdminAppUpdatesTabContent(
-                                currentRelease = appReleaseConfig,
-                                apkUploadState = apkUploadState,
-                                screenshotUploadState = coverUploadState,
-                                isSaving = isSaving,
-                                onUploadApkToDrive = { apkUri, onUploaded ->
-                                    adminViewModel.uploadApkReleaseToDrive(
-                                        context = context,
-                                        apkUri = apkUri
-                                    ) { result ->
-                                        onUploaded(result)
-                                    }
-                                },
-                                onUploadScreenshotToDrive = { imageUri, onUploaded ->
-                                    adminViewModel.uploadCoverImageToDrive(
-                                        context = context,
-                                        imageUri = imageUri,
-                                        labelPrefix = "release_screenshot"
-                                    ) { result ->
-                                        onUploaded(result.publicImageUrl)
-                                    }
-                                },
-                                onSaveRelease = { code, name, url, screenshotUrl, notes, mandatory, active ->
-                                    adminViewModel.saveAppReleaseConfig(
-                                        latestVersionCode = code,
-                                        latestVersionName = name,
-                                        downloadUrl = url,
-                                        releaseNotes = notes,
-                                        isMandatory = mandatory,
-                                        isActive = active,
-                                        screenshotUrl = screenshotUrl
-                                    )
-                                }
+                                currentRelease = latestReleaseConfig ?: appReleaseConfig,
+                                isCheckingUpdate = isCheckingUpdate,
+                                lastCheckMessage = updateCheckStatus,
+                                onCheckForUpdates = onCheckForUpdates,
+                                onOpenUpdatePopup = onOpenUpdatePopup
                             )
                         }
                     }

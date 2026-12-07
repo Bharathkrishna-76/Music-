@@ -250,7 +250,9 @@ class CatalogViewModel(
                 ?: appReleaseConfig.value
             val resolved = GitHubReleaseResolver.resolveNewerReleaseIfAvailable(
                 baseConfig = serverConfig,
-                installedVersionCode = BuildConfig.VERSION_CODE
+                installedVersionCode = BuildConfig.VERSION_CODE,
+                installedVersionName = BuildConfig.VERSION_NAME,
+                defaultReleasesRepo = BuildConfig.GITHUB_RELEASES_REPO
             )
             if (resolved != null) {
                 _forcedAppReleaseConfig.value = resolved

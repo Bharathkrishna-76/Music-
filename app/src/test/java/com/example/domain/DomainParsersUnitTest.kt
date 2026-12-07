@@ -531,8 +531,9 @@ class DomainParsersUnitTest {
         val upgraded = GitHubReleaseResolver.mergeGitHubReleaseJson(
             baseConfig = activeBase,
             jsonBody = latestJson,
-            installedVersionCode = 9
-        )
+            installedVersionCode = 9,
+            installedVersionName = "1.6.2"
+        )!!
         assertEquals(10, upgraded.latestVersionCode)
         assertEquals("1.6.3", upgraded.latestVersionName)
         assertEquals(
@@ -545,9 +546,48 @@ class DomainParsersUnitTest {
                 is AppUpdateDecision.UpdateAvailable
         )
 
+        // Standalone zero-paste mode (no Firestore release doc yet) extracts repo slug + Build code
+        assertEquals(
+            "Bharathkrishna-76" to "resonance-releases",
+            GitHubReleaseResolver.extractOwnerRepo("Bharathkrishna-76/resonance-releases")
+        )
+        val standaloneJson = """
+            {
+              "tag_name": "v1.6.5",
+              "name": "Resonance v1.6.5 (Build 15)",
+              "draft": false,
+              "body": "Automatic workflow release!",
+              "assets": [
+                {
+                  "name": "resonance-release.apk",
+                  "browser_download_url": "https://github.com/Bharathkrishna-76/resonance-releases/releases/download/v1.6.5/resonance-release.apk"
+                }
+              ]
+            }
+        """.trimIndent()
+        val standalone = GitHubReleaseResolver.mergeGitHubReleaseJson(
+            baseConfig = null,
+            jsonBody = standaloneJson,
+            installedVersionCode = 11,
+            installedVersionName = "1.6.4"
+        )!!
+        assertEquals(15, standalone.latestVersionCode)
+        assertEquals("1.6.5", standalone.latestVersionName)
+        assertTrue(
+            AppUpdateChecker.evaluate(standalone, installedVersionCode = 11, installedVersionName = "1.6.4")
+                is AppUpdateDecision.UpdateAvailable
+        )
+        assertEquals(
+            AppUpdateDecision.UpToDate,
+            AppUpdateChecker.evaluate(standalone, installedVersionCode = 15, installedVersionName = "1.6.5")
+        )
+
         // When admin pauses updates (isActive = false), GitHub latest must NOT re-enable prompts
         val paused = activeBase.copy(isActive = false)
-        assertEquals(paused, GitHubReleaseResolver.mergeGitHubReleaseJson(paused, latestJson, installedVersionCode = 9))
+        assertEquals(
+            paused,
+            GitHubReleaseResolver.mergeGitHubReleaseJson(paused, latestJson, installedVersionCode = 9)
+        )
     }
 }
 
