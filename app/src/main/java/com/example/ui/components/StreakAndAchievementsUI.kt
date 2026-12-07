@@ -114,7 +114,7 @@ fun badgeIconFor(badgeId: String): ImageVector = when {
 }
 
 /**
- * Animated multi-layer pulsing flame for daily streaks.
+ * Animated multi-layer living flame for daily streaks with evolving color tiers and rising embers.
  */
 @Composable
 fun AnimatedStreakFlame(
@@ -123,73 +123,12 @@ fun AnimatedStreakFlame(
     modifier: Modifier = Modifier,
     size: Dp = 44.dp
 ) {
-    val neu = LocalNeumorphicColors.current
-    val reduceMotion = LocalReduceMotion.current
-    val isLit = streakDays > 0
-    val infinite = rememberInfiniteTransition(label = "streak_flame")
-
-    val pulseScale by infinite.animateFloat(
-        initialValue = 0.94f,
-        targetValue = 1.09f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1050, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "flame_scale"
+    LivingStreakFlame(
+        streakDays = streakDays,
+        isActiveToday = isActiveToday,
+        modifier = modifier,
+        size = size
     )
-    val glowAlpha by infinite.animateFloat(
-        initialValue = 0.22f,
-        targetValue = 0.56f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1250, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "flame_glow"
-    )
-
-    val effectiveScale = if (isLit && !reduceMotion) pulseScale else 1f
-    val effectiveGlow = if (isLit && !reduceMotion) glowAlpha else if (isLit) 0.35f else 0.08f
-    val primaryFlameColor = when {
-        isLit && isActiveToday -> FlameCoreOrange
-        isLit -> AmberWarning
-        else -> neu.textMuted
-    }
-
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = modifier.size(size)
-    ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val radius = this.size.minDimension / 2f
-            if (isLit) {
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            FlameHotGold.copy(alpha = effectiveGlow),
-                            FlameCoreOrange.copy(alpha = effectiveGlow * 0.45f),
-                            Color.Transparent
-                        ),
-                        center = Offset(this.size.width / 2f, this.size.height / 2f),
-                        radius = radius * 1.15f
-                    ),
-                    radius = radius * 1.15f
-                )
-            } else {
-                drawCircle(
-                    color = neu.elevated.copy(alpha = 0.7f),
-                    radius = radius * 0.85f
-                )
-            }
-        }
-        Icon(
-            imageVector = Icons.Filled.LocalFireDepartment,
-            contentDescription = if (isLit) "$streakDays day listening streak" else "Start listening streak",
-            tint = primaryFlameColor,
-            modifier = Modifier
-                .size(size * 0.62f)
-                .scale(effectiveScale)
-        )
-    }
 }
 
 /**
@@ -224,30 +163,40 @@ fun HomeDailyStreakCard(
     }
     val unlockedCount = achievements.count { it.isUnlocked }
 
+    val flamePalette = remember(activeStreak, isActiveToday) {
+        streakFlamePaletteFor(activeStreak, isActiveToday)
+    }
+
     NeumorphicCard(
         onClick = onClick,
         cornerRadius = 22.dp,
-        accentBorder = if (activeStreak > 0) FlameCoreOrange.copy(alpha = 0.42f) else neu.accent.copy(alpha = 0.25f),
+        accentBorder = if (activeStreak > 0) flamePalette.outerColor.copy(alpha = 0.48f) else neu.accent.copy(alpha = 0.25f),
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = responsive.horizontalPadding)
             .testTag("home_daily_streak_card")
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(
-                    Brush.linearGradient(
-                        listOf(
-                            if (activeStreak > 0) FlameCoreOrange.copy(alpha = if (neu.isDark) 0.14f else 0.08f)
-                            else neu.accent.copy(alpha = 0.07f),
-                            Color.Transparent
+        Box(modifier = Modifier.fillMaxWidth()) {
+            StreakCardEmberShimmer(
+                streakDays = activeStreak,
+                isActiveToday = isActiveToday,
+                modifier = Modifier.matchParentSize()
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.linearGradient(
+                            listOf(
+                                if (activeStreak > 0) flamePalette.outerColor.copy(alpha = if (neu.isDark) 0.16f else 0.09f)
+                                else neu.accent.copy(alpha = 0.07f),
+                                Color.Transparent
+                            )
                         )
                     )
-                )
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -336,6 +285,7 @@ fun HomeDailyStreakCard(
 
             // 7-Day Activity Dots
             SevenDayStreakStrip(daySlots = daySlots)
+            }
         }
     }
 }
@@ -546,9 +496,23 @@ fun SevenDayStreakStrip(
     modifier: Modifier = Modifier
 ) {
     val neu = LocalNeumorphicColors.current
+    val reduceMotion = LocalReduceMotion.current
     val responsive = LocalResponsiveWindowInfo.current
     val circleSize = if (responsive.isSmallWidth) 26.dp else 30.dp
     val checkSize = if (responsive.isSmallWidth) 14.dp else 16.dp
+
+    val infinite = rememberInfiniteTransition(label = "seven_day_strip_pulse")
+    val todayPulse by infinite.animateFloat(
+        initialValue = 0.88f,
+        targetValue = 1.16f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1000, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "today_dot_pulse"
+    )
+    val effectivePulse = if (reduceMotion) 1f else todayPulse
+
     Row(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -561,33 +525,54 @@ fun SevenDayStreakStrip(
             ) {
                 Box(
                     contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(circleSize)
-                        .clip(CircleShape)
-                        .background(
-                            when {
-                                slot.isCompleted -> Brush.linearGradient(listOf(FlameCoreOrange, FlameHotGold))
-                                slot.isToday -> Brush.linearGradient(
-                                    listOf(neu.accent.copy(alpha = 0.25f), neu.accent.copy(alpha = 0.14f))
-                                )
-                                else -> Brush.linearGradient(listOf(neu.elevated, neu.elevated))
-                            }
-                        )
+                    modifier = Modifier.size(circleSize + 6.dp)
                 ) {
-                    if (slot.isCompleted) {
-                        Icon(
-                            imageVector = Icons.Filled.Check,
-                            contentDescription = "Completed ${slot.dayKey}",
-                            tint = Color.White,
-                            modifier = Modifier.size(checkSize)
-                        )
-                    } else if (slot.isToday) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(neu.accent)
-                        )
+                    if (slot.isCompleted || slot.isToday) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val glowColor = if (slot.isCompleted) FlameCoreOrange else neu.accent
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        glowColor.copy(alpha = if (slot.isToday) 0.34f else 0.24f),
+                                        Color.Transparent
+                                    )
+                                ),
+                                radius = (size.minDimension / 2f) * (if (slot.isToday) effectivePulse else 1f)
+                            )
+                        }
+                    }
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(circleSize)
+                            .scale(if (slot.isToday && !slot.isCompleted) 0.96f + (effectivePulse - 0.88f) * 0.25f else 1f)
+                            .clip(CircleShape)
+                            .background(
+                                when {
+                                    slot.isCompleted -> Brush.linearGradient(listOf(FlameCoreOrange, FlameHotGold))
+                                    slot.isToday -> Brush.linearGradient(
+                                        listOf(neu.accent.copy(alpha = 0.28f), neu.accent.copy(alpha = 0.14f))
+                                    )
+                                    else -> Brush.linearGradient(listOf(neu.elevated, neu.elevated))
+                                }
+                            )
+                    ) {
+                        if (slot.isCompleted) {
+                            Icon(
+                                imageVector = Icons.Filled.Check,
+                                contentDescription = "Completed ${slot.dayKey}",
+                                tint = Color.White,
+                                modifier = Modifier.size(checkSize)
+                            )
+                        } else if (slot.isToday) {
+                            Box(
+                                modifier = Modifier
+                                    .size(9.dp)
+                                    .scale(effectivePulse)
+                                    .clip(CircleShape)
+                                    .background(neu.accent)
+                            )
+                        }
                     }
                 }
                 Text(
@@ -688,67 +673,71 @@ fun StreakAndAchievementsSheet(
 
             // Hero Animated Ring + Flame Card
             item {
+                val heroPalette = remember(activeStreak, isActiveToday) {
+                    streakFlamePaletteFor(activeStreak, isActiveToday)
+                }
                 NeumorphicCard(
                     cornerRadius = 24.dp,
-                    accentBorder = FlameCoreOrange.copy(alpha = 0.4f),
+                    accentBorder = heroPalette.outerColor.copy(alpha = 0.48f),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(20.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier.size(134.dp)
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        StreakCardEmberShimmer(
+                            streakDays = activeStreak,
+                            isActiveToday = isActiveToday,
+                            modifier = Modifier.matchParentSize()
+                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
-                            Canvas(modifier = Modifier.fillMaxSize()) {
-                                val strokeWidth = 11.dp.toPx()
-                                val inset = strokeWidth / 2f
-                                val arcSize = Size(size.width - strokeWidth, size.height - strokeWidth)
-                                drawArc(
-                                    color = neu.elevated,
-                                    startAngle = -90f,
-                                    sweepAngle = 360f,
-                                    useCenter = false,
-                                    topLeft = Offset(inset, inset),
-                                    size = arcSize,
-                                    style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
-                                )
-                                drawArc(
-                                    brush = Brush.sweepGradient(
-                                        listOf(FlameCoreOrange, FlameHotGold, VioletPrimary, FlameCoreOrange)
-                                    ),
-                                    startAngle = -90f,
-                                    sweepAngle = 360f * animatedGoal.coerceAtLeast(if (activeStreak > 0) 0.08f else 0f),
-                                    useCenter = false,
-                                    topLeft = Offset(inset, inset),
-                                    size = arcSize,
-                                    style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
-                                )
-                            }
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                AnimatedStreakFlame(
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.size(152.dp)
+                            ) {
+                                AnimatedStreakHeroRing(
+                                    progress = animatedGoal,
                                     streakDays = activeStreak,
                                     isActiveToday = isActiveToday,
-                                    size = 54.dp
+                                    modifier = Modifier.fillMaxSize()
                                 )
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    AnimatedStreakFlame(
+                                        streakDays = activeStreak,
+                                        isActiveToday = isActiveToday,
+                                        size = 58.dp
+                                    )
+                                    Text(
+                                        text = "$activeStreak",
+                                        style = MaterialTheme.typography.headlineMedium,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = neu.textPrimary
+                                    )
+                                    Text(
+                                        text = if (activeStreak == 1) "DAY" else "DAYS",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = heroPalette.outerColor,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = heroPalette.outerColor.copy(alpha = 0.16f),
+                                border = BorderStroke(1.dp, heroPalette.outerColor.copy(alpha = 0.42f))
+                            ) {
                                 Text(
-                                    text = "$activeStreak",
-                                    style = MaterialTheme.typography.headlineMedium,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = neu.textPrimary
-                                )
-                                Text(
-                                    text = if (activeStreak == 1) "DAY" else "DAYS",
+                                    text = "${heroPalette.tierTitle.uppercase()} TIER",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = FlameCoreOrange,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.Bold,
+                                    color = heroPalette.outerColor,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                                 )
                             }
-                        }
 
                         Text(
                             text = if (todayMs >= StreakAchievementEngine.DAILY_GOAL_MS) {
@@ -787,6 +776,7 @@ fun StreakAndAchievementsSheet(
                                 modifier = Modifier.weight(1f)
                             )
                         }
+                    }
                     }
                 }
             }
@@ -953,7 +943,11 @@ fun AchievementCelebrationDialog(
 ) {
     val neu = LocalNeumorphicColors.current
     var appeared by remember { mutableStateOf(false) }
-    LaunchedEffect(celebration) { appeared = true }
+    var burstTrigger by remember { mutableStateOf(0) }
+    LaunchedEffect(celebration) {
+        appeared = true
+        burstTrigger += 1
+    }
 
     val popScale by animateFloatAsState(
         targetValue = if (appeared) 1f else 0.72f,
@@ -965,7 +959,10 @@ fun AchievementCelebrationDialog(
     )
 
     val badge = celebration.badge
-    val accentColor = badge?.let { tierAccentColor(it.tier) } ?: FlameCoreOrange
+    val streakPalette = remember(celebration.streakDays) {
+        streakFlamePaletteFor(celebration.streakDays.coerceAtLeast(1), isActiveToday = true)
+    }
+    val accentColor = badge?.let { tierAccentColor(it.tier) } ?: streakPalette.outerColor
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -979,56 +976,72 @@ fun AchievementCelebrationDialog(
                 .scale(popScale)
                 .testTag("achievement_celebration_dialog")
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(
-                                accentColor.copy(alpha = if (neu.isDark) 0.22f else 0.14f),
-                                Color.Transparent
+            Box(modifier = Modifier.fillMaxWidth()) {
+                StreakCelebrationFireworksCanvas(
+                    accentColor = accentColor,
+                    burstTrigger = burstTrigger,
+                    modifier = Modifier.matchParentSize()
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    accentColor.copy(alpha = if (neu.isDark) 0.22f else 0.14f),
+                                    Color.Transparent
+                                )
                             )
                         )
-                    )
-                    .padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                if (badge != null) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(84.dp)
-                            .clip(CircleShape)
-                            .background(accentColor.copy(alpha = 0.22f))
-                    ) {
-                        Icon(
-                            imageVector = badgeIconFor(badge.id),
-                            contentDescription = badge.title,
-                            tint = accentColor,
-                            modifier = Modifier.size(44.dp)
-                        )
+                        .padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    if (badge != null) {
+                        Surface(
+                            onClick = { burstTrigger += 1 },
+                            shape = CircleShape,
+                            color = accentColor.copy(alpha = 0.22f),
+                            modifier = Modifier.size(90.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = badgeIconFor(badge.id),
+                                    contentDescription = badge.title,
+                                    tint = accentColor,
+                                    modifier = Modifier.size(46.dp)
+                                )
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = accentColor.copy(alpha = 0.2f)
+                        ) {
+                            Text(
+                                text = "${badge.tier.label.uppercase()} TROPHY",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = accentColor,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                            )
+                        }
+                    } else {
+                        Surface(
+                            onClick = { burstTrigger += 1 },
+                            shape = CircleShape,
+                            color = Color.Transparent,
+                            modifier = Modifier.size(96.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                AnimatedStreakFlame(
+                                    streakDays = celebration.streakDays.coerceAtLeast(1),
+                                    isActiveToday = true,
+                                    size = 92.dp
+                                )
+                            }
+                        }
                     }
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = accentColor.copy(alpha = 0.2f)
-                    ) {
-                        Text(
-                            text = "${badge.tier.label.uppercase()} TROPHY",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = accentColor,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-                        )
-                    }
-                } else {
-                    AnimatedStreakFlame(
-                        streakDays = celebration.streakDays.coerceAtLeast(1),
-                        isActiveToday = true,
-                        size = 84.dp
-                    )
-                }
 
                 Text(
                     text = celebration.title,
@@ -1059,6 +1072,7 @@ fun AchievementCelebrationDialog(
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold
                     )
+                }
                 }
             }
         }
