@@ -70,6 +70,10 @@ class PlayerViewModel(
     fun playQueueIndex(index: Int) = playbackController.seekToQueueIndex(index)
     fun startSleepTimer(minutes: Int) = playbackController.startSleepTimer(minutes)
     fun cancelSleepTimer() = playbackController.cancelSleepTimer()
+    fun setSpeedAndPitch(speed: Float, pitch: Float) = playbackController.setSpeedAndPitch(speed, pitch)
+    fun setLoopPointA(ms: Long? = null) = playbackController.setLoopPointA(ms)
+    fun setLoopPointB(ms: Long? = null) = playbackController.setLoopPointB(ms)
+    fun clearLoopPoints() = playbackController.clearLoopPoints()
     fun clearError() = playbackController.clearError()
 
     fun applyEqualizerPreset(preset: String, bassStrength: Int, trebleMb: Int) {

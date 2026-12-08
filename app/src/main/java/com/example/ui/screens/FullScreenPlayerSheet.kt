@@ -48,24 +48,30 @@ import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Loop
 import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
+import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.TouchApp
+import androidx.compose.material.icons.filled.Waves
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
@@ -168,7 +174,15 @@ fun FullScreenPlayerSheet(
     streakProgressDays: Int = StreakAchievementEngine.OFFLINE_UNLOCK_STREAK_DAYS,
     onOpenStreakSheet: () -> Unit = {},
     selectedVisualStyle: PlayerVisualStyle = PlayerVisualStyle.COLOR_BUBBLES,
-    onSelectVisualStyle: (PlayerVisualStyle) -> Unit = {}
+    onSelectVisualStyle: (PlayerVisualStyle) -> Unit = {},
+    activeAmbientCount: Int = 0,
+    shakeToSkipEnabled: Boolean = false,
+    onOpenRemixLab: () -> Unit = {},
+    onOpenAmbientMixer: () -> Unit = {},
+    onOpenBeatPad: () -> Unit = {},
+    onOpenDriveMode: () -> Unit = {},
+    onToggleShakeToSkip: () -> Unit = {},
+    onClearLoop: () -> Unit = {}
 ) {
     BackHandler(onBack = onCollapse)
     val neu = LocalNeumorphicColors.current
@@ -509,8 +523,40 @@ fun FullScreenPlayerSheet(
                     }
                 }
 
-                // Seek bar
+                // Seek bar + live A-B Loop indicator
                 Column {
+                    val hasLoop = playback.loopStartMs != null && playback.loopEndMs != null
+                    if (hasLoop) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = neu.accentCyan.copy(alpha = 0.18f)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(Icons.Filled.Loop, contentDescription = null, tint = neu.accentCyan, modifier = Modifier.size(14.dp))
+                                    Text(
+                                        text = "A–B Loop ${formatDurationMs(playback.loopStartMs!!)} → ${formatDurationMs(playback.loopEndMs!!)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = neu.accentCyan
+                                    )
+                                }
+                            }
+                            TextButton(onClick = onClearLoop) {
+                                Text("Clear", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
                     Slider(
                         value = displayedPosition.toFloat(),
                         onValueChange = { value ->
@@ -690,6 +736,48 @@ fun FullScreenPlayerSheet(
                         active = timerActive,
                         onClick = { showSleepTimerDialog = true },
                         testTag = "player_sleep_timer_button"
+                    )
+                    val remixActive = kotlin.math.abs(playback.playbackSpeed - 1.0f) > 0.02f ||
+                        kotlin.math.abs(playback.playbackPitch - 1.0f) > 0.02f ||
+                        (playback.loopStartMs != null && playback.loopEndMs != null)
+                    UtilityChipButton(
+                        icon = Icons.Filled.AutoFixHigh,
+                        label = if (remixActive) {
+                            String.format(java.util.Locale.US, "%.2fx Lab", playback.playbackSpeed)
+                        } else {
+                            "Remix & Loop"
+                        },
+                        active = remixActive,
+                        onClick = onOpenRemixLab,
+                        testTag = "player_remix_lab_button"
+                    )
+                    UtilityChipButton(
+                        icon = Icons.Filled.Waves,
+                        label = if (activeAmbientCount > 0) "Ambient ($activeAmbientCount)" else "Ambient",
+                        active = activeAmbientCount > 0,
+                        onClick = onOpenAmbientMixer,
+                        testTag = "player_ambient_mixer_button"
+                    )
+                    UtilityChipButton(
+                        icon = Icons.Filled.TouchApp,
+                        label = "Beat Pad",
+                        active = false,
+                        onClick = onOpenBeatPad,
+                        testTag = "player_beat_pad_button"
+                    )
+                    UtilityChipButton(
+                        icon = Icons.Filled.DirectionsCar,
+                        label = "Drive",
+                        active = false,
+                        onClick = onOpenDriveMode,
+                        testTag = "player_drive_mode_button"
+                    )
+                    UtilityChipButton(
+                        icon = Icons.Filled.ScreenRotation,
+                        label = if (shakeToSkipEnabled) "Shake ON" else "Shake",
+                        active = shakeToSkipEnabled,
+                        onClick = onToggleShakeToSkip,
+                        testTag = "player_shake_skip_button"
                     )
                 }
             }

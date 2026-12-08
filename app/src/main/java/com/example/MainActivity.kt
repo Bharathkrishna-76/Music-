@@ -95,16 +95,23 @@ import com.example.domain.playback.DriveAwarePlaybackStreamProvider
 import com.example.domain.streak.StreakAchievementEngine
 import com.example.domain.update.AppUpdateChecker
 import com.example.domain.update.AppUpdateDecision
+import com.example.service.AmbientSoundscapeEngine
 import com.example.service.OfflineDownloadManager
 import com.example.service.PlaybackController
+import com.example.service.ShakeToSkipEffect
 import com.example.ui.components.AchievementCelebrationDialog
+import com.example.ui.components.AmbientMixerBottomSheet
 import com.example.ui.components.AppUpdateDialog
+import com.example.ui.components.DriveFocusModeOverlay
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.LocalResponsiveWindowInfo
 import com.example.ui.components.MiniPlayerBar
 import com.example.ui.components.PlayerVisualStyle
+import com.example.ui.components.SpeedPitchRemixBottomSheet
 import com.example.ui.components.StreakAndAchievementsSheet
 import com.example.ui.components.SynchronizedLyricsOverlay
+import com.example.ui.components.TapBpmBeatPadBottomSheet
+import com.example.ui.components.VibeSpinWheelDialog
 import com.example.ui.components.rememberCurrentResponsiveWindowInfo
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -550,6 +557,7 @@ private fun ResonanceAuthenticatedShell(
 
     val playbackState by playerViewModel.playbackState.collectAsStateWithLifecycle()
     val audioEffectsState by playerViewModel.audioEffectsState.collectAsStateWithLifecycle()
+    val ambientMixerState by AmbientSoundscapeEngine.mixerState.collectAsStateWithLifecycle()
 
     val preferredQuality = AudioQuality.fromRaw(userProfile?.preferredAudioQuality)
     val downloadedIds = remember(downloads) {
@@ -565,8 +573,45 @@ private fun ResonanceAuthenticatedShell(
     var showFullPlayer by rememberSaveable { mutableStateOf(false) }
     var showLyricsOverlay by rememberSaveable { mutableStateOf(false) }
     var showStreakSheet by rememberSaveable { mutableStateOf(false) }
+    var showRemixLabSheet by rememberSaveable { mutableStateOf(false) }
+    var showAmbientMixerSheet by rememberSaveable { mutableStateOf(false) }
+    var showBeatPadSheet by rememberSaveable { mutableStateOf(false) }
+    var showDriveModeOverlay by rememberSaveable { mutableStateOf(false) }
+    var showVibeWheelDialog by rememberSaveable { mutableStateOf(false) }
     var openEqOnPlayer by remember { mutableStateOf(false) }
     var selectedSongForOptions by remember { mutableStateOf<Song?>(null) }
+
+    val isRemixActive = kotlin.math.abs(playbackState.playbackSpeed - 1.0f) > 0.02f ||
+        kotlin.math.abs(playbackState.playbackPitch - 1.0f) > 0.02f ||
+        (playbackState.loopStartMs != null && playbackState.loopEndMs != null)
+
+    val toggleShakeToSkip: () -> Unit = {
+        val next = !appSettings.shakeToSkipEnabled
+        scope.launch {
+            prefs.setShakeToSkipEnabled(next)
+            snackbarHostState.showSnackbar(
+                if (next) "Shake-to-Skip armed! Shake your phone to jump to the next track."
+                else "Shake-to-Skip turned off."
+            )
+        }
+    }
+
+    ShakeToSkipEffect(
+        enabled = appSettings.shakeToSkipEnabled,
+        onShake = {
+            if (playbackState.currentSong != null && playbackState.queue.size > 1) {
+                playerViewModel.next()
+                scope.launch { snackbarHostState.showSnackbar("Shook to next track!") }
+            } else {
+                val allSongs = (dashboardState as? UiState.Success)?.data?.songs.orEmpty()
+                if (allSongs.isNotEmpty()) {
+                    val surprise = allSongs.random()
+                    playerViewModel.playSong(surprise, allSongs.shuffled(), preferredQuality)
+                    scope.launch { snackbarHostState.showSnackbar("Shake Surprise: ${surprise.title}") }
+                }
+            }
+        }
+    )
 
     LaunchedEffect(actionMessage) {
         actionMessage?.let {
@@ -789,7 +834,16 @@ private fun ResonanceAuthenticatedShell(
                                             availableUpdate = homeBannerUpdate,
                                             onOpenUpdatePopup = {
                                                 homeBannerUpdate?.let { manualUpdatePrompt = it }
-                                            }
+                                            },
+                                            activeAmbientCount = ambientMixerState.activeCount,
+                                            shakeToSkipEnabled = appSettings.shakeToSkipEnabled,
+                                            isRemixActive = isRemixActive,
+                                            onOpenVibeWheel = { showVibeWheelDialog = true },
+                                            onOpenRemixLab = { showRemixLabSheet = true },
+                                            onOpenAmbientMixer = { showAmbientMixerSheet = true },
+                                            onOpenBeatPad = { showBeatPadSheet = true },
+                                            onOpenDriveMode = { showDriveModeOverlay = true },
+                                            onToggleShakeToSkip = toggleShakeToSkip
                                         )
                                     }
 
@@ -1258,7 +1312,15 @@ private fun ResonanceAuthenticatedShell(
                 selectedVisualStyle = PlayerVisualStyle.fromRaw(appSettings.playerVisualStyle),
                 onSelectVisualStyle = { style ->
                     scope.launch { prefs.setPlayerVisualStyle(style.name) }
-                }
+                },
+                activeAmbientCount = ambientMixerState.activeCount,
+                shakeToSkipEnabled = appSettings.shakeToSkipEnabled,
+                onOpenRemixLab = { showRemixLabSheet = true },
+                onOpenAmbientMixer = { showAmbientMixerSheet = true },
+                onOpenBeatPad = { showBeatPadSheet = true },
+                onOpenDriveMode = { showDriveModeOverlay = true },
+                onToggleShakeToSkip = toggleShakeToSkip,
+                onClearLoop = { playerViewModel.clearLoopPoints() }
             )
         }
 
@@ -1331,6 +1393,55 @@ private fun ResonanceAuthenticatedShell(
                 playlistsCount = userPlaylists.size,
                 favouritesCount = favouriteIds.size,
                 onDismiss = { showStreakSheet = false }
+            )
+        }
+
+        if (showRemixLabSheet) {
+            SpeedPitchRemixBottomSheet(
+                playback = playbackState,
+                onApplySpeedPitch = { spd, ptc -> playerViewModel.setSpeedAndPitch(spd, ptc) },
+                onSetLoopA = { playerViewModel.setLoopPointA() },
+                onSetLoopB = { playerViewModel.setLoopPointB() },
+                onClearLoop = { playerViewModel.clearLoopPoints() },
+                onDismiss = { showRemixLabSheet = false }
+            )
+        }
+
+        if (showAmbientMixerSheet) {
+            AmbientMixerBottomSheet(
+                mixerState = ambientMixerState,
+                onDismiss = { showAmbientMixerSheet = false }
+            )
+        }
+
+        if (showBeatPadSheet) {
+            TapBpmBeatPadBottomSheet(
+                onDismiss = { showBeatPadSheet = false }
+            )
+        }
+
+        if (showVibeWheelDialog) {
+            val wheelSongs = (dashboardState as? UiState.Success)?.data?.songs.orEmpty()
+            VibeSpinWheelDialog(
+                songs = wheelSongs,
+                onPlaySong = { winner, queue -> playSongs(winner, queue, 0L) },
+                onDismiss = { showVibeWheelDialog = false }
+            )
+        }
+
+        AnimatedVisibility(
+            visible = showDriveModeOverlay,
+            enter = fadeIn(),
+            exit = fadeOut()
+        ) {
+            DriveFocusModeOverlay(
+                playback = playbackState,
+                isFavourite = playbackState.currentSong?.id?.let { favouriteIds.contains(it) } == true,
+                onTogglePlayPause = { playerViewModel.togglePlayPause() },
+                onNext = { playerViewModel.next() },
+                onPrevious = { playerViewModel.previous() },
+                onToggleFavourite = { catalogViewModel.toggleFavourite(it) },
+                onDismiss = { showDriveModeOverlay = false }
             )
         }
 

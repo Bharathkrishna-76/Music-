@@ -80,6 +80,7 @@ import com.example.domain.model.UserProfile
 import androidx.compose.foundation.lazy.itemsIndexed
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.HomeDailyStreakCard
+import com.example.ui.components.InteractivePlaygroundStrip
 import com.example.ui.components.LocalResponsiveWindowInfo
 import com.example.ui.components.MediaArtworkCard
 import com.example.ui.components.NeumorphicCard
@@ -123,7 +124,16 @@ fun HomeScreen(
     playlistsCount: Int = 0,
     onOpenStreakSheet: () -> Unit = {},
     availableUpdate: AppUpdateDecision.UpdateAvailable? = null,
-    onOpenUpdatePopup: () -> Unit = {}
+    onOpenUpdatePopup: () -> Unit = {},
+    activeAmbientCount: Int = 0,
+    shakeToSkipEnabled: Boolean = false,
+    isRemixActive: Boolean = false,
+    onOpenVibeWheel: () -> Unit = {},
+    onOpenRemixLab: () -> Unit = {},
+    onOpenAmbientMixer: () -> Unit = {},
+    onOpenBeatPad: () -> Unit = {},
+    onOpenDriveMode: () -> Unit = {},
+    onToggleShakeToSkip: () -> Unit = {}
 ) {
     val neu = LocalNeumorphicColors.current
     val responsive = LocalResponsiveWindowInfo.current
@@ -534,6 +544,22 @@ fun HomeScreen(
                         playlistsCount = playlistsCount,
                         favouritesCount = favouriteIds.size,
                         onClick = onOpenStreakSheet
+                    )
+                }
+
+                // Interactive Studio: Spin the Vibe, Remix & Loop, Ambient Mixer, Beat Pad, Drive Mode & Shake Skip
+                item(key = "home_interactive_studio_item") {
+                    InteractivePlaygroundStrip(
+                        horizontalPaddingDp = horizPad,
+                        activeAmbientCount = activeAmbientCount,
+                        shakeToSkipEnabled = shakeToSkipEnabled,
+                        isRemixActive = isRemixActive,
+                        onOpenVibeWheel = onOpenVibeWheel,
+                        onOpenRemixLab = onOpenRemixLab,
+                        onOpenAmbientMixer = onOpenAmbientMixer,
+                        onOpenBeatPad = onOpenBeatPad,
+                        onOpenDriveMode = onOpenDriveMode,
+                        onToggleShakeToSkip = onToggleShakeToSkip
                     )
                 }
 

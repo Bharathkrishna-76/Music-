@@ -644,5 +644,25 @@ class DomainParsersUnitTest {
                 is AppUpdateDecision.UpdateAvailable
         )
     }
+
+    @Test
+    fun interactiveAudioMath_calculatesBpmClampsSpeedPitchAndValidatesLoops() {
+        // 500ms interval -> 120 BPM
+        val bpm120 = com.example.service.InteractiveAudioMath.calculateBpmFromTaps(
+            listOf(1000L, 1500L, 2000L, 2500L)
+        )
+        assertEquals(120, bpm120)
+        assertEquals("Pop / Indie Bounce", com.example.service.InteractiveAudioMath.tempoMoodLabel(120))
+        assertNull(com.example.service.InteractiveAudioMath.calculateBpmFromTaps(listOf(1000L)))
+
+        assertEquals(0.5f, com.example.service.InteractiveAudioMath.clampSpeed(0.1f), 0.001f)
+        assertEquals(2.0f, com.example.service.InteractiveAudioMath.clampSpeed(3.5f), 0.001f)
+        assertEquals(0.6f, com.example.service.InteractiveAudioMath.clampPitch(0.2f), 0.001f)
+        assertEquals(1.5f, com.example.service.InteractiveAudioMath.clampPitch(2.4f), 0.001f)
+
+        assertFalse(com.example.service.InteractiveAudioMath.isValidLoopRange(null, 5000L))
+        assertFalse(com.example.service.InteractiveAudioMath.isValidLoopRange(5000L, 5500L))
+        assertTrue(com.example.service.InteractiveAudioMath.isValidLoopRange(5000L, 12000L))
+    }
 }
 

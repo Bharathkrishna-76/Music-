@@ -12,6 +12,7 @@ import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
@@ -45,7 +46,11 @@ data class PlaybackSnapshot(
     val isTestingStreamMode: Boolean = false,
     val isOfflinePlayback: Boolean = false,
     val sleepTimerRemainingMs: Long = 0L,
-    val isOnline: Boolean = true
+    val isOnline: Boolean = true,
+    val playbackSpeed: Float = 1.0f,
+    val playbackPitch: Float = 1.0f,
+    val loopStartMs: Long? = null,
+    val loopEndMs: Long? = null
 )
 
 class PlaybackController(
@@ -143,7 +148,9 @@ class PlaybackController(
                         currentSong = song,
                         currentIndex = idx,
                         durationMs = controller.duration.takeIf { it > 0L } ?: song.durationMs,
-                        playbackError = null
+                        playbackError = null,
+                        loopStartMs = null,
+                        loopEndMs = null
                     )
                     scope.launch { onPlayStarted(song) }
                 }
@@ -182,7 +189,18 @@ class PlaybackController(
                     val dur = controller.duration.takeIf { it > 0L }
                         ?: _state.value.currentSong?.durationMs
                         ?: 0L
-                    _state.value = _state.value.copy(positionMs = pos, durationMs = dur)
+                    val cur = _state.value
+                    val loopStart = cur.loopStartMs
+                    val loopEnd = cur.loopEndMs
+                    if (controller.isPlaying &&
+                        InteractiveAudioMath.isValidLoopRange(loopStart, loopEnd) &&
+                        pos >= loopEnd!!
+                    ) {
+                        controller.seekTo(loopStart!!)
+                        _state.value = cur.copy(positionMs = loopStart, durationMs = dur)
+                    } else {
+                        _state.value = cur.copy(positionMs = pos, durationMs = dur)
+                    }
 
                     val song = _state.value.currentSong
                     if (song != null && controller.isPlaying && kotlin.math.abs(pos - lastCheckpointMs) >= 10_000L) {
@@ -190,7 +208,8 @@ class PlaybackController(
                         launch { onPositionCheckpoint(song, pos) }
                     }
                 }
-                delay(500L)
+                val hasActiveLoop = InteractiveAudioMath.isValidLoopRange(_state.value.loopStartMs, _state.value.loopEndMs)
+                delay(if (hasActiveLoop) 220L else 500L)
             }
         }
     }
@@ -263,12 +282,17 @@ class PlaybackController(
             }
 
             val safeIndex = resolvedItems.indexOfFirst { it.mediaId == targetSong.id }.coerceAtLeast(0)
+            val currentSpeed = _state.value.playbackSpeed
+            val currentPitch = _state.value.playbackPitch
             _state.value = _state.value.copy(
                 isTestingStreamMode = targetTesting,
-                isOfflinePlayback = targetOffline
+                isOfflinePlayback = targetOffline,
+                loopStartMs = null,
+                loopEndMs = null
             )
 
             activeController.setMediaItems(resolvedItems, safeIndex, startPositionMs)
+            activeController.setPlaybackParameters(PlaybackParameters(currentSpeed, currentPitch))
             activeController.prepare()
             activeController.play()
             lastCheckpointMs = startPositionMs
@@ -393,6 +417,42 @@ class PlaybackController(
     fun cancelSleepTimer() {
         sleepTimerJob?.cancel()
         _state.value = _state.value.copy(sleepTimerRemainingMs = 0L)
+    }
+
+    fun setSpeedAndPitch(speed: Float, pitch: Float) {
+        val safeSpeed = InteractiveAudioMath.clampSpeed(speed)
+        val safePitch = InteractiveAudioMath.clampPitch(pitch)
+        mediaController?.setPlaybackParameters(PlaybackParameters(safeSpeed, safePitch))
+        _state.value = _state.value.copy(
+            playbackSpeed = safeSpeed,
+            playbackPitch = safePitch
+        )
+    }
+
+    fun setLoopPointA(explicitMs: Long? = null) {
+        val pos = (explicitMs ?: mediaController?.currentPosition ?: _state.value.positionMs).coerceAtLeast(0L)
+        val existingEnd = _state.value.loopEndMs
+        val validEnd = existingEnd?.takeIf { it - pos >= 1_500L }
+        _state.value = _state.value.copy(
+            loopStartMs = pos,
+            loopEndMs = validEnd
+        )
+    }
+
+    fun setLoopPointB(explicitMs: Long? = null) {
+        val pos = (explicitMs ?: mediaController?.currentPosition ?: _state.value.positionMs).coerceAtLeast(0L)
+        val start = _state.value.loopStartMs ?: 0L
+        if (pos - start >= 1_500L) {
+            _state.value = _state.value.copy(
+                loopStartMs = start,
+                loopEndMs = pos
+            )
+            mediaController?.seekTo(start)
+        }
+    }
+
+    fun clearLoopPoints() {
+        _state.value = _state.value.copy(loopStartMs = null, loopEndMs = null)
     }
 
     fun clearError() {

@@ -37,7 +37,8 @@ data class AppSettings(
     val completedUpdateVersionCode: Int = 0,
     val termsAccepted: Boolean = false,
     val termsAcceptedAtMs: Long = 0L,
-    val playerVisualStyle: String = "COLOR_BUBBLES"
+    val playerVisualStyle: String = "COLOR_BUBBLES",
+    val shakeToSkipEnabled: Boolean = false
 )
 
 class UserPreferencesDataStore(private val context: Context) {
@@ -66,6 +67,7 @@ class UserPreferencesDataStore(private val context: Context) {
         val TERMS_ACCEPTED = booleanPreferencesKey("terms_accepted")
         val TERMS_ACCEPTED_AT_MS = longPreferencesKey("terms_accepted_at_ms")
         val PLAYER_VISUAL_STYLE = stringPreferencesKey("player_visual_style")
+        val SHAKE_TO_SKIP_ENABLED = booleanPreferencesKey("shake_to_skip_enabled")
     }
 
     val settingsFlow: Flow<AppSettings> = context.dataStore.data.map { prefs ->
@@ -92,7 +94,8 @@ class UserPreferencesDataStore(private val context: Context) {
             completedUpdateVersionCode = prefs[Keys.COMPLETED_UPDATE_VERSION_CODE] ?: 0,
             termsAccepted = prefs[Keys.TERMS_ACCEPTED] ?: false,
             termsAcceptedAtMs = prefs[Keys.TERMS_ACCEPTED_AT_MS] ?: 0L,
-            playerVisualStyle = prefs[Keys.PLAYER_VISUAL_STYLE] ?: "COLOR_BUBBLES"
+            playerVisualStyle = prefs[Keys.PLAYER_VISUAL_STYLE] ?: "COLOR_BUBBLES",
+            shakeToSkipEnabled = prefs[Keys.SHAKE_TO_SKIP_ENABLED] ?: false
         )
     }
 
@@ -195,6 +198,12 @@ class UserPreferencesDataStore(private val context: Context) {
     suspend fun setPlayerVisualStyle(styleName: String) {
         context.dataStore.edit {
             it[Keys.PLAYER_VISUAL_STYLE] = styleName
+        }
+    }
+
+    suspend fun setShakeToSkipEnabled(enabled: Boolean) {
+        context.dataStore.edit {
+            it[Keys.SHAKE_TO_SKIP_ENABLED] = enabled
         }
     }
 }
