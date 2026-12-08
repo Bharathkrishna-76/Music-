@@ -128,7 +128,6 @@ fun HomeScreen(
     activeAmbientCount: Int = 0,
     shakeToSkipEnabled: Boolean = false,
     isRemixActive: Boolean = false,
-    onOpenVibeWheel: () -> Unit = {},
     onOpenRemixLab: () -> Unit = {},
     onOpenAmbientMixer: () -> Unit = {},
     onOpenBeatPad: () -> Unit = {},
@@ -547,14 +546,13 @@ fun HomeScreen(
                     )
                 }
 
-                // Interactive Studio: Spin the Vibe, Remix & Loop, Ambient Mixer, Beat Pad, Drive Mode & Shake Skip
+                // Interactive Studio: Remix & Loop, Ambient Mixer, Beat Pad, Drive Mode & Shake Skip
                 item(key = "home_interactive_studio_item") {
                     InteractivePlaygroundStrip(
                         horizontalPaddingDp = horizPad,
                         activeAmbientCount = activeAmbientCount,
                         shakeToSkipEnabled = shakeToSkipEnabled,
                         isRemixActive = isRemixActive,
-                        onOpenVibeWheel = onOpenVibeWheel,
                         onOpenRemixLab = onOpenRemixLab,
                         onOpenAmbientMixer = onOpenAmbientMixer,
                         onOpenBeatPad = onOpenBeatPad,

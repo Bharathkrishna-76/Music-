@@ -111,7 +111,6 @@ import com.example.ui.components.SpeedPitchRemixBottomSheet
 import com.example.ui.components.StreakAndAchievementsSheet
 import com.example.ui.components.SynchronizedLyricsOverlay
 import com.example.ui.components.TapBpmBeatPadBottomSheet
-import com.example.ui.components.VibeSpinWheelDialog
 import com.example.ui.components.rememberCurrentResponsiveWindowInfo
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -577,7 +576,6 @@ private fun ResonanceAuthenticatedShell(
     var showAmbientMixerSheet by rememberSaveable { mutableStateOf(false) }
     var showBeatPadSheet by rememberSaveable { mutableStateOf(false) }
     var showDriveModeOverlay by rememberSaveable { mutableStateOf(false) }
-    var showVibeWheelDialog by rememberSaveable { mutableStateOf(false) }
     var openEqOnPlayer by remember { mutableStateOf(false) }
     var selectedSongForOptions by remember { mutableStateOf<Song?>(null) }
 
@@ -838,7 +836,6 @@ private fun ResonanceAuthenticatedShell(
                                             activeAmbientCount = ambientMixerState.activeCount,
                                             shakeToSkipEnabled = appSettings.shakeToSkipEnabled,
                                             isRemixActive = isRemixActive,
-                                            onOpenVibeWheel = { showVibeWheelDialog = true },
                                             onOpenRemixLab = { showRemixLabSheet = true },
                                             onOpenAmbientMixer = { showAmbientMixerSheet = true },
                                             onOpenBeatPad = { showBeatPadSheet = true },
@@ -1417,15 +1414,6 @@ private fun ResonanceAuthenticatedShell(
         if (showBeatPadSheet) {
             TapBpmBeatPadBottomSheet(
                 onDismiss = { showBeatPadSheet = false }
-            )
-        }
-
-        if (showVibeWheelDialog) {
-            val wheelSongs = (dashboardState as? UiState.Success)?.data?.songs.orEmpty()
-            VibeSpinWheelDialog(
-                songs = wheelSongs,
-                onPlaySong = { winner, queue -> playSongs(winner, queue, 0L) },
-                onDismiss = { showVibeWheelDialog = false }
             )
         }
 
